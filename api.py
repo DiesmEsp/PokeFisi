@@ -15,8 +15,8 @@ from typing import Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException
 
-from tests.movimiento import Movimiento
-from tests.pokemon import Pokemon
+from src.movimiento import Movimiento
+from src.pokemon import Pokemon
 
 app = FastAPI(
     title="PokeFisi API",
