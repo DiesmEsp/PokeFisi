@@ -1,15 +1,9 @@
 """Ejecución de un movimiento en combate.
 
-Recibe el Pokémon atacante (posición [0] de su equipo), el movimiento
-elegido y el Pokémon defensor (posición [0] del equipo rival).  Delega
-el cálculo de daño a ``src.calculos`` y construye un resultado
-estructurado que incluye:
-
-- El daño infligido.
-- Los mensajes de batalla generados.
-- Si el defensor quedó debilitado (KO).
-- Si el turno se interrumpe por KO del defensor.
-- El estado actualizado de ambos Pokémon.
+Recibe los diccionarios de los jugadores atacante y defensor, y el nombre
+del movimiento. Convierte los diccionarios a objetos Pokemon usando los 
+métodos oficiales, busca el objeto Movimiento, calcula el daño con la 
+fórmula de src.calculos, y devuelve los diccionarios actualizados.
 """
 
 from __future__ import annotations
@@ -20,80 +14,87 @@ from src.calculos import aplicar_daño_estado, ejecutar_ataque
 from src.movimiento import Movimiento
 from src.pokemon import Pokemon
 
+# Caché para no leer el JSON de movimientos en cada ataque
+_MOVES_DB: Dict[str, Movimiento] = {}
+
+
+def _get_movimiento(nombre_movimiento: str) -> Movimiento:
+    """Busca y retorna el objeto Movimiento desde el JSON."""
+    global _MOVES_DB  # noqa: PLW0603
+    if not _MOVES_DB:
+        # Usamos el método que ya definió tu equipo en movimiento.py
+        todos_los_movimientos = Movimiento.load_all_from_json("data/moves.json")
+        for m in todos_los_movimientos:
+            _MOVES_DB[m.nombre.lower()] = m
+
+    move_lower = nombre_movimiento.lower()
+    if move_lower not in _MOVES_DB:
+        raise ValueError(f"Movimiento '{nombre_movimiento}' no encontrado en la base de datos.")
+    
+    return _MOVES_DB[move_lower]
+
 
 def ejecutar_movimiento(
-    atacante: Pokemon,
-    movimiento: Movimiento,
-    defensor: Pokemon,
+    player: Optional[Dict[str, Any]] = None,
+    move: Optional[str] = None,
+    target: Optional[Dict[str, Any]] = None,
     **kwargs: Any,
 ) -> Dict[str, Any]:
-    """Ejecuta un movimiento y devuelve el resultado completo del turno.
+    
+    if not player or "team" not in player or not player["team"]:
+        raise ValueError("Falta el equipo del jugador atacante.")
+    if not target or "team" not in target or not target["team"]:
+        raise ValueError("Falta el equipo del jugador defensor.")
+    if not move:
+        raise ValueError("No se indicó el movimiento a ejecutar.")
 
-    Parameters
-    ----------
-    atacante:
-        Pokémon que realiza el ataque (posición ``[0]`` de su equipo).
-    movimiento:
-        Objeto ``Movimiento`` que el atacante quiere usar.
-    defensor:
-        Pokémon que recibe el ataque (posición ``[0]`` del equipo rival).
+    # 1. Convertir diccionarios a objetos
+    atacante = Pokemon.from_dict(player["team"][0])
+    defensor = Pokemon.from_dict(target["team"][0])
 
-    Returns
-    -------
-    Dict[str, Any]
-        Diccionario con la estructura::
+    # 2. Obtener el objeto Movimiento completo (con potencia, tipo, etc.)
+    movimiento_obj = _get_movimiento(move)
 
-            {
-                "atacante": { ... estado serializado ... },
-                "defensor": { ... estado serializado ... },
-                "daño":     int,
-                "mensajes": List[str],
-                "ko":       bool,       # True si el defensor quedó en 0 HP
-                "turno_interrumpido": bool,
-            }
-
-        Este diccionario se puede enviar directamente al frontend vía
-        ``/ws/teams`` como payload de ``battle_result``.
-    """
     mensajes: List[str] = []
 
-    # ── 1. Verificar que el atacante puede actuar ──
+    # 3. Verificar si el atacante puede actuar
     if not atacante.esta_consciente():
         return {
-            "atacante": atacante.to_dict(),
-            "defensor": defensor.to_dict(),
             "daño": 0,
             "mensajes": [f"{atacante.name} está debilitado y no puede atacar."],
             "ko": False,
             "turno_interrumpido": True,
+            "player_actualizado": player,
+            "target_actualizado": target
         }
 
-    # ── 2. Ejecutar el ataque (daño + mensaje de efectividad) ──
-    daño, mensaje_ataque = ejecutar_ataque(atacante, movimiento, defensor)
-    mensajes.append(mensaje_ataque)
+    # 4. Calcular Daño
+    daño, msj_ataque = ejecutar_ataque(atacante, movimiento_obj, defensor)
+    mensajes.append(msj_ataque)
 
-    # ── 3. Verificar KO del defensor ──
     ko = not defensor.esta_consciente()
-    turno_interrumpido = ko
-
     if ko:
         mensajes.append(f"¡{defensor.name} se ha debilitado!")
 
-    # ── 4. Aplicar daño por estado al atacante (quemadura / veneno) ──
+    # 5. Aplicar daño por veneno/quemadura al atacante
     if atacante.esta_consciente():
-        daño_estado, mensaje_estado = aplicar_daño_estado(atacante)
-        if mensaje_estado:
-            mensajes.append(mensaje_estado)
+        daño_estado, msj_estado = aplicar_daño_estado(atacante)
+        if msj_estado:
+            mensajes.append(msj_estado)
         if not atacante.esta_consciente():
             mensajes.append(f"¡{atacante.name} se ha debilitado por su estado!")
 
-    # ── 5. Construir resultado ──
+    # 6. Guardar los objetos modificados de vuelta en los diccionarios
+    player["team"][0] = atacante.to_dict()
+    target["team"][0] = defensor.to_dict()
+
     return {
-        "atacante": atacante.to_dict(),
-        "defensor": defensor.to_dict(),
+        "atacante": player["team"][0],
+        "defensor": target["team"][0],
         "daño": daño,
         "mensajes": mensajes,
         "ko": ko,
-        "turno_interrumpido": turno_interrumpido,
+        "turno_interrumpido": ko,
+        "player_actualizado": player,
+        "target_actualizado": target
     }
-

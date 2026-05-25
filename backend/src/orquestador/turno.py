@@ -1,181 +1,143 @@
 """Controlador de turno del combate.
 
 Define la lógica de prioridad para resolver el orden de ejecución en cada
-turno del combate:
-
-1. Cambio de Pokémon → prioridad máxima (se ejecuta primero).
-2. Ataque vs ataque   → ataca primero el de mayor ``speed``.
-3. Empate en speed    → decisión aleatoria con ``random.choice``.
+turno del combate y ejecuta las acciones usando los módulos del orquestador.
 """
 
 from __future__ import annotations
 
 import random
-from typing import Any, Callable, Dict, List, Literal, Tuple
+from typing import Any, Dict, List, Tuple
 
-# Tipos de acción que un jugador puede elegir en su turno
+# Importamos las funciones que ya construiste
+from .cambio_pokemon import cambio_pokemon
+from .ejecutar_movimiento import ejecutar_movimiento
+
 ACCION_CAMBIO = "cambio"
 ACCION_ATAQUE = "ataque"
 
-# Prioridades numéricas (menor = se ejecuta primero)
 _PRIORIDAD = {
     ACCION_CAMBIO: 1,
     ACCION_ATAQUE: 2,
 }
 
-
-# ────────────────────────────────────────────
-# Estructura de una acción de turno
-# ────────────────────────────────────────────
-
 def crear_accion(
-    jugador: str,
+    player_dict: Dict[str, Any],
     tipo: str,
-    equipo: List[Dict[str, Any]],
-    *,
-    indice_cambio: int | None = None,
-    movimiento_id: int | None = None,
+    valor_accion: str,
+    target_dict: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
-    """Construye un diccionario de acción para un turno.
+    """Construye el diccionario de acción para un turno.
 
     Parameters
     ----------
-    jugador:
-        Identificador del jugador (ej. ``"jugador1"``).
+    player_dict:
+        Diccionario completo del jugador que hace la acción.
     tipo:
-        ``"cambio"`` o ``"ataque"``.
-    equipo:
-        Vector del equipo del jugador.
-    indice_cambio:
-        Índice del Pokémon al que se quiere cambiar (solo si tipo es cambio).
-    movimiento_id:
-        ID del movimiento a ejecutar (solo si tipo es ataque).
+        "cambio" o "ataque".
+    valor_accion:
+        Nombre del Pokémon al que se cambia, o nombre del movimiento a usar.
+    target_dict:
+        Diccionario del jugador defensor (solo necesario si tipo == "ataque").
     """
     if tipo not in _PRIORIDAD:
-        raise ValueError(f"Tipo de acción inválido: {tipo!r}. Usa '{ACCION_CAMBIO}' o '{ACCION_ATAQUE}'.")
+        raise ValueError(f"Tipo inválido: {tipo}. Usa '{ACCION_CAMBIO}' o '{ACCION_ATAQUE}'.")
 
     return {
-        "jugador": jugador,
+        "player": player_dict,
+        "target": target_dict,
         "tipo": tipo,
-        "equipo": equipo,
-        "indice_cambio": indice_cambio,
-        "movimiento_id": movimiento_id,
+        "valor": valor_accion,
         "prioridad": _PRIORIDAD[tipo],
     }
 
-
-# ────────────────────────────────────────────
-# Resolver orden de ejecución
-# ────────────────────────────────────────────
-
-def _speed_activo(equipo: List[Dict[str, Any]]) -> int:
+def _speed_activo(player_dict: Dict[str, Any]) -> int:
     """Devuelve el stat ``speed`` del Pokémon activo (posición [0])."""
+    equipo = player_dict.get("team", [])
     if not equipo:
         return 0
     return equipo[0].get("stats", {}).get("speed", 0)
-
 
 def resolver_orden(
     accion_j1: Dict[str, Any],
     accion_j2: Dict[str, Any],
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Determina quién actúa primero en el turno.
-
-    Reglas de prioridad:
-    1. Si una acción es un **cambio** y la otra un **ataque**, el cambio
-       va primero (prioridad 1 < prioridad 2).
-    2. Si **ambas** son del mismo tipo, se compara el ``speed`` del Pokémon
-       activo (posición [0]) de cada equipo.
-    3. Si hay **empate en speed**, se decide al azar con ``random.choice``.
-
-    Parameters
-    ----------
-    accion_j1:
-        Diccionario de acción del jugador 1 (creado con ``crear_accion``).
-    accion_j2:
-        Diccionario de acción del jugador 2.
-
-    Returns
-    -------
-    Tuple[Dict, Dict]
-        ``(primero, segundo)`` — la acción que se ejecuta primero y la que
-        se ejecuta después.
-    """
+    """Determina quién actúa primero según prioridad y velocidad."""
     p1 = accion_j1["prioridad"]
     p2 = accion_j2["prioridad"]
 
-    # Caso 1: prioridades diferentes (cambio vs ataque)
+    # 1. Prioridad: Cambio > Ataque
     if p1 != p2:
         return (accion_j1, accion_j2) if p1 < p2 else (accion_j2, accion_j1)
 
-    # Caso 2: misma prioridad → comparar speed del Pokémon activo
-    speed_j1 = _speed_activo(accion_j1["equipo"])
-    speed_j2 = _speed_activo(accion_j2["equipo"])
+    # 2. Misma prioridad: Comparar Speed
+    speed_j1 = _speed_activo(accion_j1["player"])
+    speed_j2 = _speed_activo(accion_j2["player"])
 
     if speed_j1 > speed_j2:
         return (accion_j1, accion_j2)
     if speed_j2 > speed_j1:
         return (accion_j2, accion_j1)
 
-    # Caso 3: empate en speed → decisión aleatoria
-    orden = random.choice([(accion_j1, accion_j2), (accion_j2, accion_j1)])
-    return orden
+    # 3. Empate en Speed: Aleatorio
+    return random.choice([(accion_j1, accion_j2), (accion_j2, accion_j1)])
 
 
-# ────────────────────────────────────────────
-# Bucle principal del turno
-# ────────────────────────────────────────────
-
-def ejecutar_turno(
-    accion_j1: Dict[str, Any],
-    accion_j2: Dict[str, Any],
-    *,
-    callback_cambio: Callable[..., Any] | None = None,
-    callback_ataque: Callable[..., Any] | None = None,
-) -> List[Dict[str, Any]]:
+def ejecutar_turno(accion_j1: Dict[str, Any], accion_j2: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Bucle principal de un turno de combate.
 
-    Resuelve el orden de ejecución y aplica las acciones secuencialmente.
-
-    Parameters
-    ----------
-    accion_j1, accion_j2:
-        Acciones de cada jugador (creadas con ``crear_accion``).
-    callback_cambio:
-        Función que se invoca cuando la acción es un cambio.
-        Firma esperada: ``callback_cambio(equipo, indice) -> equipo``.
-    callback_ataque:
-        Función que se invoca cuando la acción es un ataque.
-        Firma esperada: ``callback_ataque(equipo_atacante, equipo_defensor, movimiento_id) -> resultado``.
-
-    Returns
-    -------
-    List[Dict[str, Any]]
-        Lista con los resultados de cada acción ejecutada, en orden.
+    Resuelve el orden, ejecuta las acciones secuencialmente y detiene el 
+    turno si un Pokémon es debilitado (KO).
     """
     primero, segundo = resolver_orden(accion_j1, accion_j2)
-    resultados: List[Dict[str, Any]] = []
+    resultados = []
+    turno_interrumpido = False
 
     for accion in (primero, segundo):
-        resultado: Dict[str, Any] = {
-            "jugador": accion["jugador"],
-            "tipo": accion["tipo"],
-            "ejecutado": False,
-        }
+        # Regla de oro: Si el primero mató al segundo, y el segundo iba a atacar, se cancela.
+        # (Si el segundo iba a cambiar, hubiera tenido prioridad 1 y atacado primero, 
+        # así que si llega a este punto con turno interrumpido, siempre es un ataque frustrado).
+        if turno_interrumpido and accion["tipo"] == ACCION_ATAQUE:
+            resultados.append({
+                "jugador": accion["player"].get("name", "Desconocido"),
+                "tipo": accion["tipo"],
+                "ejecutado": False,
+                "mensaje": f"El turno de {accion['player'].get('name')} fue cancelado porque su Pokémon se debilitó."
+            })
+            continue
 
-        if accion["tipo"] == ACCION_CAMBIO and callback_cambio is not None:
-            callback_cambio(accion["equipo"], accion["indice_cambio"])
-            resultado["ejecutado"] = True
-
-        elif accion["tipo"] == ACCION_ATAQUE and callback_ataque is not None:
-            # Determinar cuál es el equipo oponente
-            equipo_oponente = (
-                accion_j2["equipo"] if accion is accion_j1
-                else accion_j1["equipo"]
+        if accion["tipo"] == ACCION_CAMBIO:
+            # Ejecuta tu módulo de cambio
+            nuevo_equipo = cambio_pokemon(
+                player=accion["player"],
+                to_pokemon=accion["valor"]
             )
-            callback_ataque(accion["equipo"], equipo_oponente, accion["movimiento_id"])
-            resultado["ejecutado"] = True
+            accion["player"]["team"] = nuevo_equipo
+            resultados.append({
+                "jugador": accion["player"].get("name"),
+                "tipo": "cambio",
+                "ejecutado": True,
+                "mensaje": f"{accion['player'].get('name')} cambió a {accion['valor']}."
+            })
 
-        resultados.append(resultado)
+        elif accion["tipo"] == ACCION_ATAQUE:
+            # Ejecuta tu módulo de ataque (daño, stats, estados)
+            res_ataque = ejecutar_movimiento(
+                player=accion["player"],
+                move=accion["valor"],
+                target=accion["target"]
+            )
+            
+            # Verificamos si el ataque mató al rival para cancelar la siguiente acción
+            if res_ataque.get("ko", False):
+                turno_interrumpido = True
+
+            resultados.append({
+                "jugador": accion["player"].get("name"),
+                "tipo": "ataque",
+                "ejecutado": True,
+                "mensajes_combate": res_ataque["mensajes"],
+                "daño": res_ataque["daño"]
+            })
 
     return resultados
