@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from src.pokemon import Pokemon
 from src.movimiento import Movimiento
-from src.calculos import ejecutar_ataque, aplicar_daño_estado
+from backend.src.calculos import ejecutar_ataque, aplicar_daño_estado
 
 def main():
     print("Cargando datos...")
