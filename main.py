@@ -14,8 +14,8 @@ Aquí se enseña cómo:
 - crear un menú interactivo simple para pruebas y demostración
 """
 
-from movimiento import Movimiento
-from pokemon import Pokemon
+from backend.src.movimiento import Movimiento
+from backend.src.pokemon import Pokemon
 
 
 def mostrar_lista_pokemons(pokemons: list[Pokemon]) -> None:
