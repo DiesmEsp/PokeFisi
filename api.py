@@ -376,35 +376,41 @@ async def set_vector_pokemon(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.post("/set/moves", summary="Enviar un movimiento al orquestador")
 async def set_move(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Registra el movimiento que desea ejecutar el jugador.
-
-    Payload esperado:
-    {
-      "player": "NombreDelJugador",
-      "move": "Tackle",
-      "target": "NombreDelObjetivo"  # opcional
-    }
-
-    El campo `move` puede ser un nombre o cualquier identificador que el equipo
-    decida usar en la lógica final del orquestador.
-    """
+    """Registra el movimiento que desea ejecutar el jugador."""
     data = payload or {}
     move = data.get("move")
-    player = data.get("player")
-    target = data.get("target")
+    player_name = data.get("player")
+    target_name = data.get("target")
 
     if not move:
         raise HTTPException(status_code=400, detail="Debe indicar el movimiento ('move') en el payload")
+    if not player_name or not target_name:
+        raise HTTPException(status_code=400, detail="Debe indicar el atacante ('player') y el objetivo ('target')")
 
-    if player:
-        _build_player_from_payload({"player": player, **data})
+    attacker_obj = PLAYERS.get(player_name)
+    defender_obj = PLAYERS.get(target_name)
 
-    orc_ejecutar_movimiento(player=player, move=move, target=target, payload=data)
+    if not attacker_obj:
+        raise HTTPException(status_code=404, detail=f"Atacante '{player_name}' no existe. Usa /set/vector_pokemon primero.")
+    if not defender_obj:
+        raise HTTPException(status_code=404, detail=f"Defensor '{target_name}' no existe. Usa /set/vector_pokemon primero.")
+
+    attacker_data = attacker_obj.to_dict()
+    defender_data = defender_obj.to_dict()
+
+    resultado_orquestador = orc_ejecutar_movimiento(
+        player=attacker_data, 
+        move=move, 
+        target=defender_data, 
+        payload=data
+    )
+
     return {
         "status": "ok",
         "move": move,
-        "player": player,
-        "target": target,
+        "player": attacker_data,
+        "target": defender_data,
+        "resultado_turno": resultado_orquestador
     }
 
 
