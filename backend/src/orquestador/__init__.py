@@ -1,4 +1,4 @@
-﻿"""Módulo de exportación del orquestador.
+"""Módulo de exportación del orquestador.
 
 Este archivo no contiene lógica real todavía; solo reexporta las funciones
 base para que el resto de la API pueda importarlas sin importar rutas
@@ -10,9 +10,8 @@ Qué hace cada función:
 - ejecutar_movimiento: prepara la ejecución de un movimiento.
 - ia_level: guarda el nivel de dificultad de la IA.
 - selector_pokemones: selecciona el equipo o valida la composición del equipo.
-
-Si alguno del equipo quiere implementar la lógica real, puede hacerlo en los
-archivos individuales y mantener este archivo como punto de entrada.
+- turno (resolver_orden, ejecutar_turno, crear_accion): controla la
+  prioridad y el bucle principal de cada turno de combate.
 """
 
 from .cambio_pokemon import cambio_pokemon
@@ -20,11 +19,15 @@ from .combat_tipe import combat_tipe
 from .ejecutar_movimiento import ejecutar_movimiento
 from .ia_level import ia_level
 from .selector_pokemones import selector_pokemones
+from .turno import crear_accion, ejecutar_turno, resolver_orden
 
 __all__ = [
     "cambio_pokemon",
     "combat_tipe",
+    "crear_accion",
     "ejecutar_movimiento",
+    "ejecutar_turno",
     "ia_level",
+    "resolver_orden",
     "selector_pokemones",
 ]
