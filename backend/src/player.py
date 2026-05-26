@@ -1,40 +1,42 @@
 ﻿"""Modelo de jugador para PokeFisi.
 
-Este archivo contiene la clase `Player`, que es la capa de estado que el
-frontend y el backend usan para compartir información del jugador durante el
-combate.
+Este archivo contiene la clase `Player`, que representa el estado de un
+jugador durante el combate.
 
-¿Qué guarda `Player`?
+=== Cambio importante ===
+Antes: ``team`` era ``List[Dict]`` (diccionarios planos) y existía
+``current_pokemon`` como string aparte.
+Ahora: ``team`` es ``List[Pokemon]`` (objetos reales con métodos como
+``recibir_dano()``, ``esta_consciente()``). El Pokémon activo se deriva
+**siempre** de la posición ``[0]`` del vector, por lo que ``current_pokemon``
+ya no existe como atributo separado.
+
+Atributos principales:
 - name: nombre del jugador.
 - numero: identificador del jugador.
 - tipo: "Humano" o "IA".
-- nivel y profundidad: configuración de IA si el jugador es una IA.
-- team: lista de Pokémon del jugador.
-- current_pokemon: Pokémon activo actualmente.
+- nivel, profundidad, peso1..4: configuración de IA.
+- team: lista de objetos ``Pokemon`` del jugador.
 - state: estado de juego (por defecto "waiting").
-- metadata: mapa libre para guardar información extra.
-- animation: diccionario con información de animación cuando el frontend la
-  envía por WebSocket.
-
-¿Cómo se usa?
-1. Crea una instancia con `Player(name="Jugador1")`.
-2. Llama a `set_team(...)` cuando recibas el equipo.
-3. Llama a `set_current_pokemon(...)` cuando cambie el Pokémon activo.
-4. Llama a `set_animation(...)` si quieres guardar el estado visual.
-5. Usa `to_dict()` cuando necesites serializarlo para enviarlo por JSON.
+- metadata: mapa libre para información extra.
+- animation: estado visual enviado por WebSocket.
 """
 
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from .pokemon import Pokemon
+
 
 class Player:
     """Representa a un jugador y su estado en el combate.
 
-    Esta clase está pensada para que el equipo de frontend, backend y orquestador
-    compartan exactamente la misma estructura de datos. Si alguien agrega un
-    campo nuevo aquí, lo podrá acceder de forma consistente en toda la app.
+    Reglas de configuración de IA:
+    - ``nivel == "MEDIO"`` → ``profundidad`` es requerido, ``peso1..4`` son ``None``.
+    - ``nivel == "DIFICIL"`` → ``peso1..4`` son requeridos, ``profundidad`` es ``None``.
+    - ``nivel == "FACIL"`` → todo es ``None``.
+    - Si ``tipo != "IA"`` → todo es ``None``.
     """
 
     def __init__(
@@ -44,91 +46,117 @@ class Player:
         tipo: str = "Humano",
         nivel: Optional[str] = None,
         profundidad: Optional[int] = None,
+        peso1: Optional[float] = None,
+        peso2: Optional[float] = None,
+        peso3: Optional[float] = None,
+        peso4: Optional[float] = None,
         team: Optional[List[Any]] = None,
-        current_pokemon: Optional[str] = None,
         state: str = "waiting",
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Inicializa el estado de un jugador.
-
-        Regla principal:
-        - Si el jugador es IA, `nivel` se normaliza a mayúsculas.
-        - Si el nivel es MEDIO, `profundidad` se usa; en otros casos se deja
-          en `None`.
-        - `team` se normaliza a una lista de diccionarios con la clave `name`.
-        - `current_pokemon` se llena automáticamente con el primer miembro del
-          equipo si existe, para que el estado sea usable desde el primer momento.
-        """
         self.name = name
         self.numero = number
         self.tipo = tipo
         self.nivel = (nivel or "FACIL").upper() if tipo == "IA" else None
-        self.profundidad = profundidad if self.nivel == "MEDIO" else None
+        self.profundidad: Optional[int] = None
+        self.peso1: Optional[float] = None
+        self.peso2: Optional[float] = None
+        self.peso3: Optional[float] = None
+        self.peso4: Optional[float] = None
+
+        if self.nivel == "MEDIO":
+            self.profundidad = profundidad
+        elif self.nivel == "DIFICIL":
+            self.peso1 = peso1
+            self.peso2 = peso2
+            self.peso3 = peso3
+            self.peso4 = peso4
+
         self.team = self._normalize_team(team)
-        self.current_pokemon = current_pokemon or (self.team[0].get("name") if self.team else None)
         self.state = state
         self.metadata = metadata or {}
-        self.animation = {}
+        self.animation: Dict[str, Any] = {}
 
     @staticmethod
-    def _normalize_team(team: Optional[List[Any]]) -> List[Dict[str, Any]]:
-        """Convierte cualquier team en una lista consistente de diccionarios.
+    def _normalize_team(team: Optional[List[Any]]) -> List[Pokemon]:
+        """Convierte cualquier entrada de equipo en una lista de objetos Pokemon.
 
-        Acepta:
-        - []
-        - ["Torterra", "Pikachu"]
-        - [{"name": "Torterra"}, {"name": "Pikachu"}]
+        El parámetro ``team`` acepta varios formatos porque el equipo puede
+        llegar desde distintos orígenes:
+        - ``["Torterra", "Pikachu"]`` → strings planos (frontend o test)
+        - ``[{"name": "Torterra", "stats": {...}}, ...]`` → dicts (orquestador,
+          selector_pokemones, set_team después de un cambio/ataque)
+        - ``[Pokemon, Pokemon]`` → objetos ya instanciados (uso interno)
 
-        Devuelve siempre una lista de diccionarios con `name`.
+        En todos los casos se devuelve ``List[Pokemon]`` para que el resto
+        del backend pueda llamar métodos como ``recibir_dano()`` o
+        ``esta_consciente()`` directamente sobre los miembros del equipo.
         """
-        normalized: List[Dict[str, Any]] = []
+        normalized: List[Pokemon] = []
         for item in team or []:
-            if isinstance(item, dict):
+            if isinstance(item, Pokemon):
+                normalized.append(item)
+            elif isinstance(item, dict):
                 if not item.get("name"):
                     continue
-                normalized.append(item)
-                continue
-            normalized.append({"name": str(item)})
+                normalized.append(Pokemon.from_dict(item))
+            else:
+                # string o cualquier otra cosa → crear Pokemon mínimo
+                normalized.append(Pokemon.from_dict({"name": str(item)}))
         return normalized
 
     def set_team(self, team: List[Any]) -> None:
         """Actualiza el equipo del jugador.
 
-        Si el Pokémon actual ya no existe en el nuevo equipo, se selecciona el
-        primer Pokémon del equipo para mantener un estado válido.
+        El Pokémon activo se deriva de la posición ``[0]`` del vector,
+        por lo que no es necesario indicarlo por separado.
         """
         self.team = self._normalize_team(team)
-        if self.current_pokemon not in {entry.get("name") for entry in self.team} and self.team:
-            self.current_pokemon = self.team[0].get("name")
-
-    def set_current_pokemon(self, pokemon_name: Optional[str]) -> None:
-        """Cambia el Pokémon activo del jugador."""
-        self.current_pokemon = pokemon_name
 
     def set_animation(self, data: Dict[str, Any]) -> None:
         """Almacena el estado visual del jugador.
 
-        Este método se usa cuando llegan mensajes por WebSocket del canal
-        /ws/animations. El diccionario puede contener `animation`, `player`,
-        `direction` y `sprites`.
+        Se usa cuando llegan mensajes por WebSocket del canal
+        /ws/animations.
         """
         self.animation = data
 
     def to_dict(self) -> Dict[str, Any]:
-        """Serializa el jugador a un formato JSON simple y predecible."""
+        """Serializa el jugador a un formato JSON simple y predecible.
+
+        El equipo se serializa como ``List[Dict]`` (compatible con lo que
+        espera el orquestador) y el Pokémon activo (posición ``[0]``) lleva
+        la bandera ``"activo": true``.
+
+        NOTA: ``current_pokemon`` fue eliminado. El frontend debe leer el
+        Pokémon activo como el que tenga ``"activo": true`` en el vector.
+        """
+        serialized_team: List[Dict[str, Any]] = []
+        for i, pokemon in enumerate(self.team):
+            d = pokemon.to_dict()
+            d["activo"] = i == 0
+            serialized_team.append(d)
+
         return {
             "name": self.name,
             "numero": self.numero,
             "tipo": self.tipo,
             "nivel": self.nivel,
             "profundidad": self.profundidad,
-            "team": self.team,
-            "current_pokemon": self.current_pokemon,
+            "peso1": self.peso1,
+            "peso2": self.peso2,
+            "peso3": self.peso3,
+            "peso4": self.peso4,
+            "team": serialized_team,
             "state": self.state,
             "metadata": self.metadata,
             "animation": self.animation,
         }
 
     def __repr__(self) -> str:
-        """Representación breve del jugador para depuración."""
-        return f"<Player {self.name} numero={self.numero} tipo={self.tipo} current={self.current_pokemon}>"
+        equipo = f"{len(self.team)} pokemon"
+        activo = self.team[0].name if self.team else "N/A"
+        return (
+            f"<Player {self.name} numero={self.numero} "
+            f"tipo={self.tipo} activo={activo} equipo={equipo}>"
+        )

@@ -1,4 +1,17 @@
-# src/calculos.py
+# src/calculos.py - Motor de cálculo de daño y estados para combates Pokémon.
+# 
+# === Fórmula de daño personalizada (NO es la fórmula oficial de Pokémon) ===
+# Daño = (Atk / Def) * BasePower - Speed_Def * K
+# donde K = 0.5 por defecto.
+# 
+# Esta fórmula es más simple que la oficial y fue diseñada específicamente
+# para este proyecto. No incluye niveles, IVs, EVs ni otros factores
+# complejos.
+#
+# El orquestador (tus compañeros) puede modificar esta fórmula si lo necesita,
+# pero debe mantener la misma firma de funciones para no romper los módulos
+# que dependen de ella (ejecutar_movimiento, principalmente).
+
 import random
 import unicodedata
 from typing import Tuple, List

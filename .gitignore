@@ -23,6 +23,9 @@ env/
 .DS_Store
 Thumbs.db
 
+# opencode config
+AGENTS.md
+
 # Temporary files
 *.log
 *.tmp
