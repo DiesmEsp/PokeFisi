@@ -26,12 +26,13 @@ class Pokemon:
         move_ids: Optional[List[int]] = None,
         sprite_files: Optional[Dict[str, str]] = None,
         state: Optional[str] = None,
+        current_hp: Optional[int] = None,
     ):
         self.name = name
         self.level = level
         self.types = types
         self.stats = stats
-        self.current_hp = stats.get("hp", 0)
+        self.current_hp = current_hp if current_hp is not None else stats.get("hp", 0)
         self.abilities = abilities
         self.ability = Habilidad(random.choice(abilities)) if abilities else None
         self.gender = gender
@@ -64,6 +65,7 @@ class Pokemon:
             move_ids=data.get("move_ids", []),
             sprite_files=data.get("sprite_files", {}),
             state=data.get("state"),
+            current_hp=data.get("current_hp")
         )
 
     @staticmethod

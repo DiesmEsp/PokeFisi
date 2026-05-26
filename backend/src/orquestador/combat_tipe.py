@@ -1,24 +1,34 @@
-﻿"""Función base para el tipo de combate.
+"""Configuración del tipo de combate.
 
-Este archivo permite separar la lógica de configuración del combate de la
-lógica de los endpoints HTTP. La idea es que el frontend o el equipo de
-orquestación envíe el tipo de combate y aquí se prepare el valor para que otra
-parte del sistema lo use.
+Guarda el tipo de combate seleccionado para que otras partes del
+orquestador puedan consultarlo.
 
-Ejemplos de `combat_type` que podrían usarse:
-- "normal"
-- "doble"
-- "especial"
-- "simulacion"
-
-Actualmente solo existe la firma para que la API pueda llamarla sin ruptura.
+Valores típicos de ``combat_type``:
+- ``"normal"``
+- ``"doble"``
+- ``"especial"``
+- ``"simulacion"``
 """
 
+from __future__ import annotations
 
-def combat_tipe(attacker=None, defender=None, move=None, **kwargs):
-    """Stub base para definir el tipo de combate.
+from typing import Any, Optional
 
-    El equipo puede ampliar esta función para que valide quién ataca, quién
-    defiende y qué movimiento se está usando.
+_combat_type: Optional[str] = None
+
+
+def combat_tipe(combat_type: Optional[str] = None, **kwargs: Any) -> str | None:
+    """Guarda el tipo de combate recibido y lo devuelve.
+
+    Si se llama sin argumentos, devuelve el valor almacenado actualmente.
     """
-    pass
+    global _combat_type  # noqa: PLW0603
+    if combat_type is not None:
+        _combat_type = combat_type
+    return _combat_type
+
+
+def get_combat_type() -> str | None:
+    """Devuelve el tipo de combate almacenado."""
+    return _combat_type
+

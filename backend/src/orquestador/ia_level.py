@@ -1,22 +1,40 @@
-﻿"""Función base para configurar la IA.
+"""Configuración del nivel de dificultad de la IA.
 
-Este archivo sirve como punto de extensión para el nivel de dificultad de la
-IA, la profundidad de búsqueda y cualquier otro parámetro que quieras agregar
-para la lógica del bot.
+Guarda el nivel y la profundidad de búsqueda para que el módulo de bots
+pueda consultarlos al tomar decisiones.
 
-Valores típicos de `level`:
-- FACIL
-- MEDIO
-- DIFICIL
-
-La función puede ampliarse para tomar decisiones de estrategia, seleccionar
-acciones o decidir qué algoritmo usar según la dificultad.
+Valores típicos de ``level``:
+- ``"FACIL"``
+- ``"MEDIO"``
+- ``"DIFICIL"``
 """
 
+from __future__ import annotations
 
-def ia_level(player=None, level=None, **kwargs):
-    """Stub base para ajustar el nivel de IA.
+from typing import Any, Optional
 
-    Aquí es donde el equipo puede conectar la decisión de estrategia de la IA.
+_ia_level: Optional[str] = None
+_ia_profundidad: Optional[int] = None
+
+
+def ia_level(
+    level: Optional[str] = None,
+    profundidad: Optional[int] = None,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Guarda el nivel de IA y la profundidad recibidos, y los devuelve.
+
+    Si se llama sin argumentos, devuelve los valores almacenados actualmente.
     """
-    pass
+    global _ia_level, _ia_profundidad  # noqa: PLW0603
+    if level is not None:
+        _ia_level = level.upper()
+    if profundidad is not None:
+        _ia_profundidad = profundidad
+    return {"level": _ia_level, "profundidad": _ia_profundidad}
+
+
+def get_ia_config() -> dict[str, Any]:
+    """Devuelve la configuración de IA almacenada."""
+    return {"level": _ia_level, "profundidad": _ia_profundidad}
+

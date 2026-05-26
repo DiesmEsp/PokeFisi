@@ -1,4 +1,4 @@
-﻿"""API REST y WebSocket para PokeFisi.
+﻿﻿"""API REST y WebSocket para PokeFisi.
 
 Este archivo es el punto de entrada del backend. Aquí están concentrados:
 - Los endpoints HTTP que consultan datos de Pokémons, movimientos y habilidades.
@@ -403,20 +403,20 @@ async def set_vector_pokemon(payload: Dict[str, Any]) -> Dict[str, Any]:
     if team_label not in TEAM_STATES:
         raise HTTPException(status_code=400, detail="team_label debe ser equipo_1 o equipo_2")
 
-    team = _normalize_team_payload(payload.get("team", []))
-    TEAM_STATES[team_label] = team
+    raw_team = payload.get("team", [])
 
     player = _build_player_from_payload(payload)
-    player.set_team(team)
 
     # Se llama al orquestador como base para que luego alguien del equipo
     # implemente la lógica real de selección y validación.
-    orc_selector_pokemones(player=player.to_dict(), team=team, payload=payload)
+    equipo_completo = orc_selector_pokemones(player=player.to_dict(), team=raw_team, payload=payload)
+    player.set_team(equipo_completo)
+    TEAM_STATES[team_label] = equipo_completo
 
     return {
         "status": "ok",
         "team_label": team_label,
-        "team": team,
+        "team": equipo_completo,
         "player": player.to_dict(),
     }
 
@@ -452,6 +452,9 @@ async def set_move(payload: Dict[str, Any]) -> Dict[str, Any]:
         payload=data
     )
 
+    attacker_obj.set_team(resultado_orquestador["player_actualizado"]["team"])
+    defender_obj.set_team(resultado_orquestador["target_actualizado"]["team"])
+
     return {
         "status": "ok",
         "move": move,
@@ -463,31 +466,36 @@ async def set_move(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.post("/set/changes", summary="Enviar cambio de pokemon al orquestador")
 async def set_changes(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Indica qué Pokémon debe convertirse en el activo actual.
-
-    Payload esperado:
-    {
-      "player": "NombreDelJugador",
-      "to_pokemon": "Torterra",
-      "from_pokemon": "Pikachu"  # opcional
-    }
-    """
+    """Indica qué Pokémon debe convertirse en el activo actual."""
     player_name = payload.get("player")
     to_pokemon = payload.get("to_pokemon") or payload.get("pokemon")
+    
     if not player_name or not to_pokemon:
         raise HTTPException(status_code=400, detail="Debe indicar player y to_pokemon")
 
-    player = _build_player_from_payload(payload)
-    player.set_current_pokemon(str(to_pokemon))
-    orc_cambio_pokemon(
-        player=player.to_dict(),
+    # 1. Buscar al jugador REAL en la memoria global (Igual que en set_moves)
+    # Asumo que PLAYERS es el diccionario global donde guardan a los jugadores
+    player_obj = PLAYERS.get(player_name)
+    if not player_obj:
+        raise HTTPException(status_code=404, detail=f"Jugador '{player_name}' no existe.")
+
+    player_data = player_obj.to_dict()
+
+    # 2. Llamar a tu orquestador y GUARDAR el vector con las posiciones intercambiadas
+    equipo_actualizado = orc_cambio_pokemon(
+        player=player_data,
         from_pokemon=payload.get("from_pokemon"),
         to_pokemon=to_pokemon,
         payload=payload,
     )
+
+    # 3. Guardar los cambios en el objeto global
+    player_obj.set_team(equipo_actualizado)
+    player_obj.set_current_pokemon(str(to_pokemon))
+
     return {
         "status": "ok",
-        "player": player.to_dict(),
+        "player": player_obj.to_dict(),
         "to_pokemon": to_pokemon,
     }
 
