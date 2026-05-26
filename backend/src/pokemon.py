@@ -27,6 +27,8 @@ class Pokemon:
         sprite_files: Optional[Dict[str, str]] = None,
         state: Optional[str] = None,
         current_hp: Optional[int] = None,
+        sprite_urls: Optional[Dict[str, Optional[str]]] = None,
+        moves: Optional[List[Movimiento]] = None,
     ):
         self.name = name
         self.level = level
@@ -39,9 +41,9 @@ class Pokemon:
         self.gender_random = gender_random
         self.genderless = genderless
         self.move_ids = move_ids or []
-        self.moves: List[Movimiento] = []
+        self.moves: List[Movimiento] = moves or []
         self.sprite_files = sprite_files or {}
-        self.sprite_urls: Dict[str, Optional[str]] = {}
+        self.sprite_urls: Dict[str, Optional[str]] = sprite_urls or {}
         self.state = state
 
         if self.gender is None and self.gender_random and not self.genderless:
@@ -52,7 +54,25 @@ class Pokemon:
 
     @classmethod
     def from_dict(cls, data: Dict) -> "Pokemon":
-        """Crea un objeto Pokemon a partir de un diccionario cargado desde JSON."""
+        """Crea un objeto Pokemon a partir de un diccionario.
+
+        Este método es el puente entre la representación serializada (dicts)
+        y los objetos Pokemon reales. Se usa en:
+        - ``Player._normalize_team()`` al recibir equipos del orquestador
+        - ``selector_pokemones()`` al crear Pokémon desde el JSON
+        - ``ejecutar_movimiento()`` al convertir atacante/defensor
+
+        Si el diccionario incluye ``sprite_urls`` (dict con URLs de PokeAPI)
+        o ``moves`` (lista de diccionarios serializados de Movimiento), se
+        restauran al objeto para no perder información en la conversión
+        ``Pokemon → dict → Pokemon``.
+        """
+        moves_data = data.get("moves")
+        restored_moves = None
+        if moves_data and isinstance(moves_data, list):
+            from .movimiento import Movimiento
+            restored_moves = [Movimiento.from_dict(m) for m in moves_data if isinstance(m, dict)]
+
         return cls(
             name=data["name"],
             level=data.get("level", 50),
@@ -65,7 +85,9 @@ class Pokemon:
             move_ids=data.get("move_ids", []),
             sprite_files=data.get("sprite_files", {}),
             state=data.get("state"),
-            current_hp=data.get("current_hp")
+            current_hp=data.get("current_hp"),
+            sprite_urls=data.get("sprite_urls"),
+            moves=restored_moves,
         )
 
     @staticmethod
@@ -114,6 +136,7 @@ class Pokemon:
             "gender_random": self.gender_random,
             "genderless": self.genderless,
             "move_ids": self.move_ids,
+            "moves": [m.to_dict() for m in self.moves] if self.moves else [],
             "sprite_files": self.sprite_files,
             "sprite_urls": self.sprite_urls,
             "state": self.state,

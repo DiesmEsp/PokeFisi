@@ -1,136 +1,138 @@
 ﻿# PokeFisi
 
-Proyecto base para un fangame Pokémon. Este repositorio contiene:
+Fangame Pokémon con backend FastAPI y WebSockets.
 
-- `main.py`: demo interactivo en consola
-- `api.py`: servidor REST, WebSocket y puerto principal del backend
-- `backend/src/player.py`: modelo `Player` usado por la API y el frontend
-- `backend/src/orquestador/`: stubs y puntos de extensión para la lógica del combate
-- `backend/data/`: base de datos JSON (`pokemon.json` y `moves.json`)
-- `requirements.txt`: dependencias para ejecutar la API
-
-## Arranque del proyecto
-
-Instala las dependencias e inicia el servidor con:
+## Arranque
 
 ```bash
 pip install -r requirements.txt
 uvicorn api:app --reload
 ```
 
-Abre la documentación de FastAPI en:
+- Documentación Swagger: http://127.0.0.1:8000/docs
+- Cliente WebSocket de pruebas: http://127.0.0.1:8000/tester-ws
 
-```text
-http://127.0.0.1:8000/docs
+## Estructura del proyecto
+
+```
+api.py                          ← ENTRYPOINT: FastAPI, endpoints, WebSockets, estado global
+main.py                         ← Demo interactivo en consola (NO es entrypoint)
+backend/
+├── data/
+│   ├── pokemon.json            ← Catálogo de 30 Pokémon con stats, tipos, move_ids
+│   └── moves.json              ← Catálogo de 23 movimientos
+├── src/
+│   ├── pokemon.py              ← Modelo Pokemon (from_dict, to_dict)
+│   ├── player.py               ← Modelo Player (team, peso1..4, to_dict)
+│   ├── calculos.py             ← Motor de cálculo de daño custom
+│   ├── sprites.py              ← Carga de sprites desde PokeAPI
+│   └── orquestador/            ← Lógica de combate (orquestador)
+│       ├── __init__.py
+│       ├── selector_pokemones.py   ← Construye equipos con 4 movimientos aleatorios
+│       ├── ejecutar_movimiento.py  ← Ejecuta movimientos, llama a calculos
+│       ├── cambio_pokemon.py       ← Swap posición 0 para cambio de activo
+│       ├── turno.py                ← Prioridad de acciones y ejecución de turnos
+│       ├── combat_tipe.py          ← Almacena tipo de combate
+│       └── ia_level.py             ← Configura nivel de IA (FACIL/MEDIO/DIFICIL)
+├── test_combate.py             ← Test de integración (ejecutar como módulo)
+└── test_orquestador/           ← Tests unitarios del orquestador
+    ├── test_selector.py
+    ├── test_movimiento.py
+    └── test_turno.py
 ```
 
-También puedes abrir la página visual para probar los WebSockets en:
+## Endpoints REST
 
-```text
-http://127.0.0.1:8000/tester-ws
-```
+### Catálogo (GET)
 
-## Catálogo de endpoints HTTP
+| Ruta | Descripción |
+|------|-------------|
+| `GET /health` | Health check |
+| `GET /pokemons` | Lista todos los Pokémon del catálogo |
+| `GET /pokemons/{nombre}` | Detalle de un Pokémon |
+| `GET /pokemons/{nombre}/stats` | Stats de un Pokémon |
+| `GET /pokemons/{nombre}/moves` | Movimientos de un Pokémon |
+| `GET /pokemons/{nombre}/sprites` | URLs de sprites |
+| `GET /pokemons/{nombre}/abilities` | Habilidades de un Pokémon |
+| `GET /moves` | Lista todos los movimientos |
+| `GET /moves/{move_id}` | Detalle de un movimiento |
+| `GET /abilities` | Habilidades únicas del catálogo |
 
-### Datos base
+### Estado (GET)
 
-- `GET /health` → comprueba si la API está levantada.
-- `GET /pokemons` → lista los Pokémon disponibles.
-- `GET /pokemons/{nombre}` → obtiene el detalle completo de un Pokémon.
-- `GET /pokemons/{nombre}/stats` → obtiene solo los stats del Pokémon.
-- `GET /pokemons/{nombre}/moves` → obtiene los movimientos asignados al Pokémon.
-- `GET /pokemons/{nombre}/sprites` → obtiene los sprites del Pokémon.
-- `GET /pokemons/{nombre}/abilities` → obtiene las habilidades del Pokémon.
-- `GET /moves` → lista todos los movimientos.
-- `GET /moves/{move_id}` → obtiene un movimiento por ID.
-- `GET /abilities` → lista las habilidades únicas del catálogo.
+| Ruta | Descripción |
+|------|-------------|
+| `GET /state/teams` | Estado serializado de `equipo_1` y `equipo_2` |
+| `GET /state/players` | Todos los jugadores registrados (serializados) |
 
-### Estado y orquestador
+### SET endpoints (POST)
 
-- `GET /state/teams` → consulta el estado actual de `equipo_1` y `equipo_2`.
-- `GET /state/players` → consulta el estado serializado de los jugadores registrados.
-- `POST /set/vector_pokemon` → prepara el equipo de un jugador y lo registra para el orquestador.
-- `POST /set/moves` → registra el movimiento que quiere ejecutar el jugador.
-- `POST /set/changes` → indica el cambio de Pokémon activo.
-- `POST /set/combat_tipe` → define el tipo de combate.
-- `POST /set/ia_level` → define el nivel, profundidad y configuración de la IA.
+Estos endpoints **actualizan el estado global y difunden por WebSocket (`ws/teams`)**.
+
+| Ruta | Descripción |
+|------|-------------|
+| `POST /set/vector_pokemon` | Registra equipo de un jugador (Humano o IA).<br>Llama al orquestador (`selector_pokemones`), actualiza `PLAYERS` y `TEAM_STATES`, difunde por ws/teams. |
+| `POST /set/moves` | Ejecuta un movimiento del jugador activo contra un objetivo.<br>Llama a `ejecutar_movimiento()`, aplica daño y efectos, sincroniza equipos. |
+| `POST /set/changes` | Cambia el Pokémon activo (swap a posición 0).<br>Llama a `cambio_pokemon()`. |
+| `POST /set/combat_tipe` | Informa el tipo de combate al orquestador (sin broadcast). |
+| `POST /set/ia_level` | Configura nivel de IA (`FACIL`/`MEDIO`/`DIFICIL`).<br>MEDIO requiere `profundidad`; DIFICIL requiere `peso1..peso4`. |
 
 ## WebSockets
 
-Los WebSockets no aparecen en `/docs` porque Swagger/OpenAPI no los documenta.
-Para probarlos, usa `tester-ws` o un cliente WebSocket.
+### `/ws/teams` — Sincronización de estado de equipos
 
-### Canal `/ws/teams`
+El frontend puede **enviar**:
 
-Se usa para sincronizar equipos y mensajes globales del combate.
+```json
+{ "type": "team_update", "team_label": "equipo_1", "team": ["Torterra", "Lucario"], "player": "Jugador1" }
+{ "type": "ping" }
+```
 
-Payload de ejemplo:
+El backend **difunde** automáticamente tras cada SET endpoint:
 
 ```json
 {
-  "type": "team_update",
-  "team_label": "equipo_1",
-  "team": [{"name": "Torterra"}, {"name": "Pikachu"}],
-  "player": "Jugador1"
+  "type": "team_state",
+  "teams": { "equipo_1": [Pokemon...], "equipo_2": [Pokemon...] },
+  "players": { "Jugador1": Player, "IA_Oponente": Player }
 }
 ```
 
-### Canal `/ws/animations`
-
-Se usa para sincronizar animaciones, sprites y el estado visual del jugador.
-
-Payload de ejemplo:
+### `/ws/animations` — Canal de animaciones
 
 ```json
-{
-  "type": "animation_update",
-  "player_name": "Jugador1",
-  "player": true,
-  "animation": "idle",
-  "direction": "front",
-  "pokemon_name": "Torterra"
-}
+{ "type": "animation_update", "player_name": "Jugador1", "animation": "idle", "pokemon_name": "Torterra" }
+{ "type": "ping" }
 ```
 
-## Modelo `Player`
+## Modelo Player
 
-`backend/src/player.py` contiene la clase `Player`, que actúa como el objeto
-central del estado del jugador.
+`backend/src/player.py` — Objeto central del estado del jugador.
 
-Campos principales:
+Campos:
 
-- `name`: nombre del jugador
-- `numero`: número identificador
-- `tipo`: `Humano` o `IA`
-- `nivel`: `FACIL`, `MEDIO` o `DIFICIL`
-- `profundidad`: profundidad para IA
-- `team`: equipo del jugador
-- `current_pokemon`: Pokémon activo
-- `state`: estado del jugador
-- `metadata`: información extra
-- `animation`: estado visual para el frontend
+- `name` — nombre del jugador
+- `numero` — identificador numérico
+- `tipo` — `"Humano"` o `"IA"`
+- `nivel` — `"FACIL"`, `"MEDIO"`, `"DIFICIL"` (solo IA)
+- `profundidad` — profundidad de búsqueda para IA MEDIO
+- `peso1..peso4` — pesos para IA DIFICIL
+- `team` — `List[Pokemon]` (activo = posición 0)
+- `state` — estado general del jugador
+- `metadata` — información extra
+- `animation` — estado visual (sprite, animación activa)
 
-Se recomienda usar `to_dict()` cuando necesites enviar el jugador por JSON.
+**Importante**: `current_pokemon` fue eliminado. El Pokémon activo se determina por la posición 0 del vector `team`. El orquestador (`cambio_pokemon()`) hace el swap.
 
-## Orquestador
+Usar `to_dict()` para serialización JSON. El constructor acepta `from_dict()` vía kwargs.
 
-La carpeta `backend/src/orquestador/` contiene stubs base para que el equipo
-pueda implementar la lógica del combate de forma gradual.
+## Convenios importantes
 
-Archivos:
-
-- `__init__.py`: punto de entrada y exportador de las funciones base.
-- `cambio_pokemon.py`: stub para cambiar de Pokémon.
-- `combat_tipe.py`: stub para definir el tipo de combate.
-- `ejecutar_movimiento.py`: stub para ejecutar movimientos.
-- `ia_level.py`: stub para configurar la IA.
-- `selector_pokemones.py`: stub para seleccionar o validar el equipo.
-
-Estos archivos están listos para ser editados por cada miembro del equipo.
-
-## Sugerencia para el equipo
-
-- Si vas a trabajar en la lógica de combate, empieza por `backend/src/orquestador/`.
-- Si vas a trabajar en estado del jugador o serialización, revisa `backend/src/player.py`.
-- Si vas a trabajar en la integración con el frontend, revisa `api.py` y los WebSockets.
-- Si necesitas datos del catálogo, usa los endpoints HTTP y/o `backend/data/*.json`.
+| Aspecto | Detalle |
+|---------|---------|
+| **Import paths** | Los módulos del orquestador usan `from src.xxx`. `api.py` agrega `backend/` a `sys.path`. |
+| **JSON data** | `Pokemon.load_all_from_json()` y `Movimiento.load_all_from_json()` resuelven rutas relativas a `backend/`. |
+| **Orden SET** | `/set/vector_pokemon` debe ejecutarse **antes** de `/set/moves` o `/set/changes`, porque estos buscan al jugador en `PLAYERS`. |
+| **Pokémon activo** | Siempre es `team[0]`. `turno._speed_activo()` también asume esto. |
+| **4 movimientos** | Cada Pokémon recibe exactamente 4 movimientos aleatorios de sus 6 `move_ids`. |
+| **Estado volátil** | Todo el estado es en memoria. Se reinicia al recargar el servidor. |

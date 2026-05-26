@@ -1,9 +1,52 @@
-﻿﻿"""API REST y WebSocket para PokeFisi.
+﻿"""API REST y WebSocket para PokeFisi.
 
-Este archivo es el punto de entrada del backend. Aquí están concentrados:
-- Los endpoints HTTP que consultan datos de Pokémons, movimientos y habilidades.
-- Los endpoints de configuración del orquestador (set/*).
-- Los canales WebSocket para compartir equipos y animaciones en tiempo real.
+Este archivo es el **punto de entrada del backend** y el núcleo de la
+comunicación entre frontend, orquestador y WebSockets.
+
+=== Arquitectura general ===
+
+  Frontend  ──SET──▶  api.py  ──llama──▶  Orquestador (backend/src/orquestador/)
+      │                                      │
+      │                                      │ (procesa, calcula, coordina)
+      │                                      ▼
+      │                                Devuelve resultado
+      │                                      │
+      ◀──────── ws/teams ────────────────────┘
+
+  Los endpoints **SET** solo informan al orquestador que algo ocurrió.
+  El orquestador procesa y el resultado se difunde al frontend vía
+  ``ws/teams`` con el estado completo actualizado.
+
+=== Responsabilidades de cada capa ===
+
+1. **GETs** (/pokemons, /moves, /abilities, /sprites):
+   Lectura del catálogo. Solo lectura, inmutable.
+
+2. **SETs** (/set/vector_pokemon, /set/moves, /set/changes,
+   /set/combat_tipe, /set/ia_level):
+   - Reciben el payload del frontend
+   - Lo reenvían al orquestador (funciones en ``backend/src/orquestador/``)
+   - Aplican el resultado devuelto al estado global (``PLAYERS``, ``TEAM_STATES``)
+   - Difunden el estado completo por ``ws/teams``
+
+3. **WebSockets**:
+   - ``/ws/teams``: canal de difusión del estado completo de equipos y
+     jugadores. Se emite automáticamente tras cada SET.
+   - ``/ws/animations``: canal para sincronizar sprites y el booleano
+     ``player`` que indica quién ejecuta la acción.
+
+=== Sincronización de estado ===
+
+El estado global se mantiene en:
+- ``PLAYERS``: ``Dict[str, Player]`` → estado de cada jugador (team como
+  ``List[Pokemon]``, nivel, pesos, etc.)
+- ``TEAM_STATES``: ``Dict[str, List[Dict]]`` → version serializada de ambos
+  equipos para envío rápido por WebSocket.
+- ``_PLAYER_TEAM``: ``Dict[str, str]`` → mapeo jugador → equipo para saber
+  qué lado de ``TEAM_STATES`` actualizar tras un cambio.
+
+Después de cada SET que modifica el estado, se llama a
+``_broadcast_team_state()`` que construye el mensaje completo y lo difunde.
 
 Flujo de uso recomendado para el equipo:
 1. Usa /pokemons, /moves, /abilities para leer datos del catálogo.
@@ -21,10 +64,18 @@ Nota importante:
 from __future__ import annotations
 
 import random
+import sys
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
+
+# Asegurar que backend/ esté en sys.path para las importaciones
+# del orquestador (que usan from src.xxx en lugar de backend.src.xxx)
+_backend_path = str(Path(__file__).resolve().parent / "backend")
+if _backend_path not in sys.path:
+    sys.path.insert(0, _backend_path)
 
 from backend.src.movimiento import Movimiento
 from backend.src.orquestador import cambio_pokemon as orc_cambio_pokemon
@@ -55,7 +106,17 @@ TEAM_STATES: Dict[str, List[Dict[str, Any]]] = {"equipo_1": [], "equipo_2": []}
 
 # Registro global de jugadores. Se usa para conservar la información del jugador
 # entre peticiones HTTP y mensajes WebSocket.
+# Cada valor es un objeto ``Player`` cuyo ``team`` es ``List[Pokemon]`` (objetos reales,
+# no dicts). Esto permite que el orquestador llame métodos como ``recibir_dano()``
+# o ``esta_consciente()`` directamente sobre los miembros del equipo.
 PLAYERS: Dict[str, Player] = {}
+
+# Mapeo de nombre de jugador a su team_label ("equipo_1" o "equipo_2").
+# Se actualiza en /set/vector_pokemon y se usa para sincronizar TEAM_STATES
+# cuando el orquestador devuelve equipos modificados.
+# Sin este mapeo, no sabríamos qué lado de TEAM_STATES actualizar tras un
+# /set/moves o /set/changes.
+_PLAYER_TEAM: Dict[str, str] = {}
 
 
 class ConnectionManager:
@@ -216,22 +277,36 @@ def _build_player_from_payload(payload: Dict[str, Any]) -> Player:
             name=player_name,
             number=int(payload.get("numero", payload.get("number", 1))),
             tipo=str(payload.get("tipo", payload.get("type", "Humano"))),
+            nivel=str(payload.get("nivel", payload.get("level", "FACIL"))).upper() if str(payload.get("tipo", payload.get("type", "Humano"))).lower() == "ia" else None,
+            profundidad=payload.get("profundidad", payload.get("depth")),
+            peso1=payload.get("peso1"),
+            peso2=payload.get("peso2"),
+            peso3=payload.get("peso3"),
+            peso4=payload.get("peso4"),
         )
         PLAYERS[player_name] = player
 
     player.numero = int(payload.get("numero", payload.get("number", player.numero)))
-    player.tipo = str(payload.get("tipo", payload.get("type", player.tipo)))
+    tipo_nuevo = str(payload.get("tipo", payload.get("type", player.tipo)))
+    if tipo_nuevo != player.tipo:
+        player.tipo = tipo_nuevo
 
-    if player.tipo == "IA":
-        player.nivel = str(payload.get("nivel", payload.get("level", player.nivel or "FACIL"))).upper()
+    # Aplicar configuración de IA (con reglas MEDIO/DIFICIL) si viene en el payload
+    if payload.get("nivel") or payload.get("level"):
+        nivel_raw = str(payload.get("nivel") or payload.get("level") or "FACIL").upper()
+        player.nivel = nivel_raw if player.tipo == "IA" else None
         if player.nivel == "MEDIO":
             player.profundidad = int(payload.get("profundidad", payload.get("depth", player.profundidad or 1)))
+            player.peso1 = player.peso2 = player.peso3 = player.peso4 = None
+        elif player.nivel == "DIFICIL":
+            player.profundidad = None
+            player.peso1 = payload.get("peso1")
+            player.peso2 = payload.get("peso2")
+            player.peso3 = payload.get("peso3")
+            player.peso4 = payload.get("peso4")
         else:
             player.profundidad = None
-    else:
-        player.nivel = None
-        player.profundidad = None
-
+            player.peso1 = player.peso2 = player.peso3 = player.peso4 = None
     return player
 
 
@@ -268,6 +343,70 @@ def _resolve_animation_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "name": pokemon.name,
         "sprites": pokemon.sprite_urls,
     }
+
+
+async def _broadcast_team_state(
+    updated_team_label: str = "",
+    updated_player: str = "",
+) -> None:
+    """Construye el estado completo de equipos y jugadores y lo difunde por ws/teams.
+
+    Este es el **único punto de salida** del estado hacia el frontend.
+    Todos los cambios (SETs, WebSocket) confluyen aquí para generar un
+    mensaje con la misma estructura predecible.
+
+    Formato del mensaje:
+    ```json
+    {
+      "type": "team_update",
+      "teams": {
+        "equipo_1": [ { "name": "...", "stats": {...}, "moves": [...],
+                        "current_hp": ..., "activo": true }, ... ],
+        "equipo_2": [ ... ]
+      },
+      "players": {
+        "Jugador1": { "name": "...", "tipo": "...", "nivel": "...",
+                      "profundidad": ..., "peso1": ..., "team": [...] },
+        ...
+      },
+      "updated_team_label": "equipo_1",
+      "updated_player": "Jugador1"
+    }
+    ```
+    """
+    players_serialized = {
+        name: player.to_dict() for name, player in PLAYERS.items()
+    }
+    message: Dict[str, Any] = {
+        "type": "team_update",
+        "teams": dict(TEAM_STATES),
+        "players": players_serialized,
+        "updated_team_label": updated_team_label,
+        "updated_player": updated_player,
+    }
+    await manager.broadcast("teams", message)
+
+
+def _update_team_state_for_player(player_name: str) -> None:
+    """Actualiza TEAM_STATES con el equipo serializado del jugador.
+
+    Toma el equipo actual del ``Player`` (que es ``List[Pokemon]``), lo
+    serializa a ``List[Dict]`` (llamando ``to_dict()`` en cada Pokemon), y
+    guarda el resultado en la entrada correspondiente de ``TEAM_STATES``
+    según el mapeo ``_PLAYER_TEAM``.
+
+    Solo actualiza si el jugador tiene un ``team_label`` registrado
+    (es decir, si ya pasó por ``/set/vector_pokemon``).
+    """
+    team_label = _PLAYER_TEAM.get(player_name)
+    if team_label is None:
+        return
+    player = PLAYERS.get(player_name)
+    if player is None:
+        return
+    TEAM_STATES[team_label] = [
+        p.to_dict() for p in player.team
+    ]
 
 
 @app.get("/health", summary="Comprobar estado de la API")
@@ -395,9 +534,33 @@ async def get_players_state() -> Dict[str, Any]:
 async def set_vector_pokemon(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Prepara un equipo para el orquestador.
 
-    Este endpoint se usa cuando el frontend ya conoce el equipo que va a usar el
-    jugador. El backend normaliza la lista, la guarda en TEAM_STATES y la envía
-    al stub de selector_pokemones del orquestador.
+    === Flujo ===
+    1. El frontend envía los nombres de los Pokémon (o nada si es IA).
+    2. Se llama a ``selector_pokemones()`` (orquestador) que construye los
+       objetos Pokemon con 4 movimientos aleatorios cada uno.
+    3. Se guarda el equipo en ``Player.team`` (como ``List[Pokemon]``).
+    4. Se actualiza ``TEAM_STATES`` con la versión serializada.
+    5. Se registra el mapeo ``jugador → team_label`` en ``_PLAYER_TEAM``.
+    6. Se difunde el estado completo por ``ws/teams``.
+
+    === Payload esperado ===
+    ```json
+    {
+      "team_label": "equipo_1",
+      "player": "Jugador1",
+      "tipo": "Humano",
+      "team": ["Torterra", "Lucario", "Garchomp"]
+    }
+    ```
+    Para IA (selección aleatoria):
+    ```json
+    {
+      "team_label": "equipo_1",
+      "player": "IA_Oponente",
+      "tipo": "IA",
+      "nivel": "FACIL"
+    }
+    ```
     """
     team_label = str(payload.get("team_label", "equipo_1"))
     if team_label not in TEAM_STATES:
@@ -407,23 +570,54 @@ async def set_vector_pokemon(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     player = _build_player_from_payload(payload)
 
-    # Se llama al orquestador como base para que luego alguien del equipo
-    # implemente la lógica real de selección y validación.
+    # Se llama al orquestador para que construya el equipo completo
+    # (incluye selección aleatoria de 4 movimientos y equipo aleatorio si es IA).
     equipo_completo = orc_selector_pokemones(player=player.to_dict(), team=raw_team, payload=payload)
     player.set_team(equipo_completo)
-    TEAM_STATES[team_label] = equipo_completo
+    TEAM_STATES[team_label] = [p.to_dict() for p in player.team]
+
+    # Registrar mapeo jugador → equipo para sincronización futura
+    # (necesario para /set/moves y /set/changes)
+    _PLAYER_TEAM[player.name] = team_label
+
+    await _broadcast_team_state(
+        updated_team_label=team_label,
+        updated_player=player.name,
+    )
 
     return {
         "status": "ok",
         "team_label": team_label,
-        "team": equipo_completo,
+        "team": [p.to_dict() for p in player.team],
         "player": player.to_dict(),
     }
 
 
 @app.post("/set/moves", summary="Enviar un movimiento al orquestador")
 async def set_move(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Registra el movimiento que desea ejecutar el jugador."""
+    """Registra el movimiento que desea ejecutar el jugador.
+
+    === Flujo ===
+    1. El frontend indica qué jugador ataca, con qué movimiento y a quién.
+    2. Se llama a ``ejecutar_movimiento()`` (orquestador).
+    3. El orquestador calcula daño, estados, etc. y devuelve los equipos
+       actualizados (con HP modificado, estados, etc.).
+    4. Se actualizan los objetos ``Player`` en ``PLAYERS`` y ``TEAM_STATES``.
+    5. Se difunde el estado completo por ``ws/teams``.
+
+    === Payload esperado ===
+    ```json
+    {
+      "move": "Terremoto",
+      "player": "Jugador1",
+      "target": "IA_Oponente"
+    }
+    ```
+
+    NOTA: Este endpoint **no modifica nada por sí mismo**. Solo llama al
+    orquestador y aplica el resultado. Todos los cálculos (daño, precisión,
+    estados, KO) los realiza el orquestador.
+    """
     data = payload or {}
     move = data.get("move")
     player_name = data.get("player")
@@ -455,18 +649,46 @@ async def set_move(payload: Dict[str, Any]) -> Dict[str, Any]:
     attacker_obj.set_team(resultado_orquestador["player_actualizado"]["team"])
     defender_obj.set_team(resultado_orquestador["target_actualizado"]["team"])
 
+    # Sincronizar TEAM_STATES con los cambios realizados por el orquestador
+    _update_team_state_for_player(player_name)
+    _update_team_state_for_player(target_name)
+
+    await _broadcast_team_state(
+        updated_team_label=_PLAYER_TEAM.get(player_name, ""),
+        updated_player=player_name,
+    )
+
     return {
         "status": "ok",
         "move": move,
-        "player": attacker_data,
-        "target": defender_data,
+        "player": attacker_obj.to_dict(),
+        "target": defender_obj.to_dict(),
         "resultado_turno": resultado_orquestador
     }
 
 
 @app.post("/set/changes", summary="Enviar cambio de pokemon al orquestador")
 async def set_changes(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Indica qué Pokémon debe convertirse en el activo actual."""
+    """Cambia el Pokémon activo del jugador.
+
+    === Flujo ===
+    1. El frontend indica a qué Pokémon quiere cambiar.
+    2. Se llama a ``cambio_pokemon()`` (orquestador) que realiza el swap
+       en el vector del equipo (posición 0 = nuevo activo).
+    3. Se actualiza el ``Player`` y ``TEAM_STATES``.
+    4. Se difunde el estado completo por ``ws/teams``.
+
+    === Payload esperado ===
+    ```json
+    {
+      "player": "Jugador1",
+      "to_pokemon": "Lucario"
+    }
+    ```
+
+    NOTA: ``current_pokemon`` fue eliminado. El Pokémon activo se deriva
+    de la posición 0 del vector. ``cambio_pokemon()`` se encarga del swap.
+    """
     player_name = payload.get("player")
     to_pokemon = payload.get("to_pokemon") or payload.get("pokemon")
     
@@ -490,8 +712,15 @@ async def set_changes(payload: Dict[str, Any]) -> Dict[str, Any]:
     )
 
     # 3. Guardar los cambios en el objeto global
+    # (el orquestador devuelve el equipo reordenado; el activo es posición 0)
     player_obj.set_team(equipo_actualizado)
-    player_obj.set_current_pokemon(str(to_pokemon))
+
+    # Sincronizar TEAM_STATES y notificar al frontend
+    _update_team_state_for_player(player_name)
+    await _broadcast_team_state(
+        updated_team_label=_PLAYER_TEAM.get(player_name, ""),
+        updated_player=player_name,
+    )
 
     return {
         "status": "ok",
@@ -504,13 +733,22 @@ async def set_changes(payload: Dict[str, Any]) -> Dict[str, Any]:
 async def set_combat_type(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Define el tipo de combate que debe usar el orquestador.
 
-    El valor puede venir en cualquiera de estas claves:
-    - combat_type
-    - type
-    - tipo
+    Este endpoint solo **informa** al orquestador. No hay difusión por
+    WebSocket porque el orquestador procesará esta info a su manera.
 
-    Es útil para que distintos equipos envíen el mismo dato con nombres
-    distintos, sin tener que coordinar el formato exacto.
+    === Payload esperado ===
+    ```json
+    { "combat_type": "Jugador vs IA" }
+    ```
+    o también:
+    ```json
+    { "combat_type": "IA vs IA" }
+    ```
+
+    El valor puede venir en cualquiera de estas claves:
+    - ``combat_type``
+    - ``type``
+    - ``tipo``
     """
     combat_type = payload.get("combat_type") or payload.get("type") or payload.get("tipo")
     if not combat_type:
@@ -530,55 +768,145 @@ async def set_combat_type(payload: Dict[str, Any]) -> Dict[str, Any]:
 async def set_ia_level(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Configura el nivel de dificultad de la IA.
 
-    Valores permitidos:
-    - FACIL
-    - MEDIO
-    - DIFICIL
+    === Reglas ===
+    - ``FACIL`` → no requiere parámetros adicionales.
+    - ``MEDIO`` → ``profundidad`` es obligatorio (por defecto 1 si no se envía).
+    - ``DIFICIL`` → los 4 pesos (``peso1``..``peso4``) son **obligatorios**.
+      Si falta alguno, el endpoint responde 400 Bad Request.
 
-    Si el nivel es MEDIO y no se manda profundidad, se usa 1 como valor por
-    defecto. Esta función también guarda el Player registrado en PLAYERS.
+    === Payloads esperados ===
+
+    FACIL:
+    ```json
+    { "player": "IA_Oponente", "nivel": "FACIL" }
+    ```
+
+    MEDIO:
+    ```json
+    { "player": "IA_Oponente", "nivel": "MEDIO", "profundidad": 3 }
+    ```
+
+    DIFICIL:
+    ```json
+    {
+      "player": "IA_Oponente",
+      "nivel": "DIFICIL",
+      "peso1": 0.3,
+      "peso2": 0.2,
+      "peso3": 0.4,
+      "peso4": 0.1
+    }
+    ```
+
+    Después de guardar, persiste en ``PLAYERS``, notifica al orquestador
+    via ``orc_ia_level()`` y difunde por ``ws/teams``.
     """
     level = str(payload.get("nivel") or payload.get("level") or "").upper()
     if level not in {"FACIL", "MEDIO", "DIFICIL"}:
         raise HTTPException(status_code=400, detail="nivel debe ser FACIL, MEDIO o DIFICIL")
 
-    profundidad = payload.get("profundidad", payload.get("depth"))
-    if level == "MEDIO" and profundidad is None:
-        profundidad = 1
-    if profundidad is not None:
-        profundidad = int(profundidad)
+    profundidad = None
+    peso1 = peso2 = peso3 = peso4 = None
 
-    player = _build_player_from_payload({"player": payload.get("player", "IA"), **payload})
-    player.nivel = level
-    player.profundidad = profundidad
+    if level == "MEDIO":
+        profundidad = payload.get("profundidad", payload.get("depth", 1))
+        if profundidad is not None:
+            profundidad = int(profundidad)
+    elif level == "DIFICIL":
+        peso1 = payload.get("peso1")
+        peso2 = payload.get("peso2")
+        peso3 = payload.get("peso3")
+        peso4 = payload.get("peso4")
+        if any(p is None for p in [peso1, peso2, peso3, peso4]):
+            raise HTTPException(
+                status_code=400,
+                detail="Para nivel DIFICIL debe enviar los 4 pesos: peso1, peso2, peso3, peso4"
+            )
+        peso1, peso2, peso3, peso4 = float(peso1), float(peso2), float(peso3), float(peso4)
 
-    orc_ia_level(player=player.to_dict(), level=level, profundidad=profundidad, payload=payload)
+    player = _build_player_from_payload({
+        "player": payload.get("player", "IA"),
+        "tipo": "IA",
+        "nivel": level,
+        "profundidad": profundidad,
+        "peso1": peso1,
+        "peso2": peso2,
+        "peso3": peso3,
+        "peso4": peso4,
+        **payload,
+    })
+
+    # Notificar al orquestador
+    orc_ia_level(
+        player=player.to_dict(),
+        level=level,
+        profundidad=profundidad,
+        peso1=peso1, peso2=peso2, peso3=peso3, peso4=peso4,
+        payload=payload,
+    )
+
+    # Notificar al frontend
+    await _broadcast_team_state(updated_player=player.name)
+
     return {
         "status": "ok",
         "level": level,
         "profundidad": profundidad,
+        "peso1": peso1,
+        "peso2": peso2,
+        "peso3": peso3,
+        "peso4": peso4,
         "player": player.to_dict(),
     }
 
 
 @app.websocket("/ws/teams")
 async def websocket_teams(websocket: WebSocket) -> None:
-    """Canal para sincronizar equipos y mensajes de estado.
+    """Canal bidireccional de estado de equipos (WebSocket).
 
-    Eventos esperados:
-    - type = "team_update": manda un nuevo equipo
-    - type = "ping": comprueba conexión
+    === Eventos que el frontend puede enviar ===
 
-    Ejemplo de payload:
+    **team_update** — Actualizar equipo desde el frontend:
+    ```json
     {
       "type": "team_update",
       "team_label": "equipo_1",
-      "team": [{"name": "Torterra"}, {"name": "Pikachu"}],
-      "player": "Jugador1"
+      "team": [{"name": "Torterra"}, {"name": "Lucario"}, {"name": "Garchomp"}],
+      "player": "Jugador1",
+      "tipo": "Humano"
     }
+    ```
 
-    Cuando el evento es válido, el backend difunde el nuevo equipo a todos los
-    clientes conectados al canal /ws/teams.
+    **ping** — Mantener conexión viva:
+    ```json
+    { "type": "ping" }
+    ```
+
+    === Eventos que recibe el frontend ===
+
+    El backend difunde el estado completo después de cada cambio via
+    ``_broadcast_team_state()``:
+    ```json
+    {
+      "type": "team_state",
+      "teams": {
+        "equipo_1": [
+          { "name": "Torterra", "hp": 100, "max_hp": 100, "types": [...],
+            "sprite_url": "...", "activo": true, "moves": [...] },
+          ...
+        ],
+        "equipo_2": [ ... ]
+      },
+      "players": {
+        "Jugador1": { "name": "Jugador1", "tipo": "Humano", "numero": 1,
+                      "team_label": "equipo_1", "team": [Pokemon...] },
+        "IA_Oponente": { ... }
+      }
+    }
+    ```
+
+    El frontend debe usar este canal para mantenerse sincronizado con el estado
+    real del backend después de cada SET endpoint.
     """
     await manager.connect("teams", websocket)
     try:
@@ -613,16 +941,11 @@ async def websocket_teams(websocket: WebSocket) -> None:
                     player.numero = int(payload.get("numero", player.numero))
                     player.tipo = str(payload.get("tipo", player.tipo))
                     player.set_team(team)
+                    _PLAYER_TEAM[player_name] = team_label
 
-                await manager.broadcast(
-                    "teams",
-                    {
-                        "type": "team_update",
-                        "team_label": team_label,
-                        "team": TEAM_STATES[team_label],
-                        "player": player_name,
-                        "message": payload.get("message"),
-                    },
+                await _broadcast_team_state(
+                    updated_team_label=team_label,
+                    updated_player=player_name or "",
                 )
             elif event_type == "ping":
                 await websocket.send_json({"type": "pong"})
@@ -633,13 +956,12 @@ async def websocket_teams(websocket: WebSocket) -> None:
 
 @app.websocket("/ws/animations")
 async def websocket_animations(websocket: WebSocket) -> None:
-    """Canal para sincronizar animaciones, sprites y estado del jugador.
+    """Canal de animaciones y efectos visuales (WebSocket).
 
-    Eventos esperados:
-    - type = "animation_update": envía la animación actual
-    - type = "ping": comprueba conexión
+    === Eventos que el frontend puede enviar ===
 
-    Ejemplo de payload:
+    **animation_update** — Disparar una animación:
+    ```json
     {
       "type": "animation_update",
       "player_name": "Jugador1",
