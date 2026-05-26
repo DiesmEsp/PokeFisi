@@ -32,6 +32,7 @@ def _cargar_pokemon_db() -> Dict[str, Dict[str, Any]]:
     return _POKEMON_RAW_DB
 
 
+
 def selector_pokemones(
     player: Optional[Dict[str, Any]] = None,
     team: Optional[List[str]] = None,
