@@ -20,6 +20,7 @@ Nota importante:
 
 from __future__ import annotations
 
+import random
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -124,30 +125,76 @@ def _serialize_pokemon(pokemon: Pokemon, include_moves: bool = False) -> Dict[st
     return result
 
 
+def _build_full_pokemon_payload(item: Any) -> Dict[str, Any]:
+    """Convierte un miembro del equipo en un objeto Pokémon completo.
+
+    Acepta:
+    - strings con el nombre del Pokémon
+    - diccionarios con `name`
+
+    Si el Pokémon existe en el catálogo, el resultado se enriquece con:
+    - stats
+    - abilities
+    - sprites
+    - movimientos resueltos
+    - estado actual
+
+    La selección final de movimientos se hace en el backend: si el Pokémon trae
+    más de 4 ataques disponibles, se eligen 4 aleatoriamente para el payload
+    que se envía al frontend y al orquestador.
+
+    Si el diccionario ya trae campos personalizados, estos se conservan y
+    sobrescriben lo que venga del catálogo cuando sea necesario.
+    """
+    if isinstance(item, str):
+        name = item
+        custom_payload: Dict[str, Any] = {}
+    elif isinstance(item, dict):
+        if not item.get("name"):
+            raise HTTPException(status_code=400, detail="Cada objeto pokemon debe incluir 'name'")
+        name = str(item.get("name"))
+        custom_payload = dict(item)
+    else:
+        raise HTTPException(status_code=400, detail="Cada objeto pokemon debe ser un string o un diccionario con 'name'")
+
+    pokemon = _find_pokemon_by_name(name)
+    if pokemon is None:
+        if isinstance(item, dict):
+            return custom_payload
+        return {"name": name}
+
+    pokemon.load_sprite_urls()
+    pokemon.resolve_moves(MOVES)
+
+    selected_move_ids = list(custom_payload.get("move_ids", pokemon.move_ids))
+    if "move_ids" not in custom_payload and len(selected_move_ids) > 4:
+        selected_move_ids = random.sample(selected_move_ids, 4)
+
+    selected_moves = [move for move in pokemon.moves if move.id in selected_move_ids]
+
+    full_payload = pokemon.to_dict()
+    full_payload["move_ids"] = selected_move_ids
+    full_payload["moves"] = [move.to_dict() for move in selected_moves]
+    full_payload.update(custom_payload)
+    return full_payload
+
+
 def _normalize_team_payload(team_payload: Any) -> List[Dict[str, Any]]:
-    """Normaliza el payload de equipos para que siempre quede en la misma estructura.
+    """Normaliza el payload de equipos y lo deja listo para usar en la API y WebSockets.
 
     El frontend puede enviar:
     - una lista de strings: ["Torterra", "Pikachu"]
-    - una lista de diccionarios: [{"name": "Torterra"}, ...]
+    - una lista de diccionarios: [{"name": "Torterra", ...}]
 
-    En ambos casos, la salida siempre será una lista de diccionarios con la clave
-    "name". Esto simplifica el resto del código de orquestación.
+    En ambos casos, la salida siempre será una lista de diccionarios con la
+    información completa del Pokémon cuando exista en el catálogo.
     """
     if not isinstance(team_payload, list):
         raise HTTPException(status_code=400, detail="El vector debe ser una lista")
     if len(team_payload) > 4:
         raise HTTPException(status_code=400, detail="El vector admite maximo 4 pokemons")
 
-    normalized: List[Dict[str, Any]] = []
-    for item in team_payload:
-        if isinstance(item, dict):
-            if not item.get("name"):
-                raise HTTPException(status_code=400, detail="Cada objeto pokemon debe incluir 'name'")
-            normalized.append(item)
-            continue
-        normalized.append({"name": str(item)})
-    return normalized
+    return [_build_full_pokemon_payload(item) for item in team_payload]
 
 
 def _build_player_from_payload(payload: Dict[str, Any]) -> Player:
