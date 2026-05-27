@@ -57,7 +57,7 @@ def ejecutar_IA_Aleatoria(Player1: Player, Player2: Player) -> Dict[str, Any]:
     # después sincronizar las vistas al objeto Player en memoria.
     try:
         import importlib
-        emod = importlib.import_module('backend.src.orquestador.ejecutar_movimiento')
+        emod = importlib.import_module('Backend.src.orquestador.ejecutar_movimiento')
 
         # Extraer nombre del movimiento (ejecutar_movimiento espera un string)
         mv = chosen_move
