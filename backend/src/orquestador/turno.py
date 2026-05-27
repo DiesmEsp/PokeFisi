@@ -125,7 +125,8 @@ def ejecutar_turno(accion_j1: Dict[str, Any], accion_j2: Dict[str, Any]) -> List
             res_ataque = ejecutar_movimiento(
                 player=accion["player"],
                 move=accion["valor"],
-                target=accion["target"]
+                target=accion["target"],
+                ignorar_ia=True
             )
             
             # Verificamos si el ataque mató al rival para cancelar la siguiente acción
