@@ -1,0 +1,197 @@
+/* 1. EL FONDO DE PANTALLA */
+@import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+.menu-container {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+  width: 100vw;
+  
+  
+  background-image: url('/fondo-menu.png'); 
+  background-size: cover; 
+  background-position: center; /* Centra la imagen */
+  background-repeat: no-repeat;
+  
+  /* Luego le pondremos una fuente de píxeles, por ahora usamos esta */
+  font-family: 'Courier New', Courier, monospace; 
+}
+
+/* 2. EL CONTENEDOR CENTRAL (Le quitamos el fondo oscuro para que se vea el paisaje) */
+.menu-content {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2rem; /* Separación entre el título y los botones */
+  margin-top: 100px; /* Para empujar todo un poco hacia abajo como en tu foto */
+}
+
+/* 3. EL TÍTULO (Puedes reemplazar esto por una imagen de logo después) */
+.titulo-juego {
+  font-size: 5rem;
+  margin: 0;
+  color: #fbbf24; /* Color amarillo Pokémon */
+  text-shadow: 4px 4px 0px #2563eb, -2px -2px 0px #000; /* Efecto de borde grueso */
+  letter-spacing: 5px;
+}
+
+.subtitulo {
+  font-size: 1.2rem;
+  color: white;
+  text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+  margin-bottom: 2rem;
+  font-family: 'Press Start 2P', cursive; /* Agrega esta línea */
+}
+
+/* 4. LOS BOTONES LADO A LADO */
+.botones-container {
+  display: flex;
+  flex-direction: row; 
+  gap: 3rem; /* Espacio grande entre los botones */
+}
+
+/* 5. ESTILO RETRO PARA LOS BOTONES */
+.btn-modo {
+  padding: 1.5rem 2rem;
+  font-size: 1rem; /* La fuente pixelada es más ancha, así que 1rem está bien */
+  font-family: 'Press Start 2P', cursive; 
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.1s ease;
+  
+  /* Fondo oscuro unificado para ambos botones */
+  background-color: #1e293b; 
+  color: white;
+  
+  /* Sombra negra y dura para simular volumen 3D */
+  box-shadow: 0px 8px 0px rgba(0, 0, 0, 0.7);
+  
+  position:relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
+/* Base flotante compartida */
+.icono-red, .icono-pokebola {
+  position: absolute; /* Saca a la imagen del flujo normal para que pueda superponerse */
+  left: 50%; 
+  transform: translateX(-50%); 
+  image-rendering: pixelated;
+}
+/* Configuración específica para hacer que Red sea más grande y se siente en el borde */
+.icono-red {
+  height: 115px; 
+  top: -75px; 
+}
+
+/* Configuración específica para la Pokebola */
+.icono-pokebola {
+  height: 45px; 
+  top: -27px; /* La empujamos hacia arriba justo sobre la línea roja */
+}
+
+/* Efecto al presionar el botón */
+.btn-modo:active {
+  transform: translateY(8px);
+  box-shadow: 0px 0px 0px rgba(0, 0, 0, 0.7);
+}
+
+/* Colores específicos de cada botón basados en tu imagen */
+.btn-modo.humano {
+  border: 4px solid #3b82f6; /* Borde Azul */
+}
+.btn-modo.humano:hover {
+  background-color: #2e3b52;
+  box-shadow: 0px 8px 0px #1e3a8a;
+}
+
+.btn-modo.ia {
+  border: 4px solid #ef4444; /* Borde Rojo */
+}
+.btn-modo.ia:hover {
+  background-color: #3f2a2a;
+  box-shadow: 0px 8px 0px #7f1d1d;
+}
+/* ¡NUEVO! Estilo para los sprites dentro del botón */
+.icono-boton {
+  height: 40px; 
+  width: auto;
+  
+  image-rendering: pixelated; 
+}
+
+.logo-juego {
+  width: 500px; /* O el tamaño que mejor quede */
+  max-width: 90vw; /* Para que no se salga en pantallas chicas */
+  margin-bottom: 1rem;
+}
+
+/* =========================================
+   COLORES DE LAS DIFICULTADES
+   ========================================= */
+
+/* Verde para Fácil */
+.btn-modo.facil { border-color: #22c55e; }
+.btn-modo.facil:hover { 
+  background-color: #14532d; 
+  box-shadow: 0px 8px 0px #166534; 
+}
+
+/* Amarillo para Medio */
+.btn-modo.medio { border-color: #eab308; }
+.btn-modo.medio:hover { 
+  background-color: #713f12; 
+  box-shadow: 0px 8px 0px #854d0e; 
+}
+
+/* Rojo (reutilizando el estilo del IA) para Difícil */
+.btn-modo.dificil { border-color: #ef4444; }
+.btn-modo.dificil:hover { 
+  background-color: #7f1d1d; 
+  box-shadow: 0px 8px 0px #991b1b; 
+}
+
+/* Botón simple de volver */
+.btn-texto {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-family: 'Press Start 2P', cursive;
+  font-size: 0.7rem;
+  margin-top: 1rem;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.btn-texto:hover { color: white; }
+
+/* =========================================
+   ANIMACIÓN DE GIRO (FLIP 3D)
+   ========================================= */
+
+/* Clase base que aplicamos a los botones nuevos */
+.flip-animacion {
+  /* La animación dura 0.4s. Arranca transparente para que no se vea antes de girar */
+  animation: girarBoton 0.4s ease-out forwards;
+  opacity: 0; 
+}
+
+/* Retrasamos los botones de abajo para que caigan en cascada (efecto dominó) */
+.retraso-1 { animation-delay: 0.1s; }
+.retraso-2 { animation-delay: 0.2s; }
+.retraso-3 { animation-delay: 0.3s; }
+
+/* La magia del 3D */
+@keyframes girarBoton {
+  0% {
+    /* Empieza inclinado hacia atrás (invisible) */
+    transform: perspective(400px) rotateX(90deg);
+    opacity: 0;
+  }
+  100% {
+    /* Termina recto frente a la cámara */
+    transform: perspective(400px) rotateX(0deg);
+    opacity: 1;
+  }
+}

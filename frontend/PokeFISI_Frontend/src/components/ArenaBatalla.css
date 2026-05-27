@@ -1,0 +1,467 @@
+/* EL FONDO DE LA ARENA */
+.arena-container {
+  height: 100vh;
+  width: 100vw;
+  background-image: url('/fondo-batalla.png');
+  background-size: cover;
+  background-position: center;
+  position: relative;
+  overflow: hidden; /* Para que nada se salga de la pantalla */
+}
+
+/* =========================================
+   ANIMACIÓN CLÁSICA DE ENTRADA
+   ========================================= */
+
+/* La capa que cubre toda la pantalla y hace el parpadeo */
+.intro-batalla {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background-color: black;
+  z-index: 9999;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  
+  /* Ejecuta el flash y luego desaparece suavemente */
+  animation: flashPokemon 2.5s ease-out forwards;
+}
+
+/* El sprite de la pokebola que crece y gira */
+.pokebola-giratoria {
+  width: 80px;
+  opacity: 0; /* Empieza invisible */
+  animation: aparecerPokebola 2.5s ease-out forwards;
+}
+
+/* LA MAGIA DEL PARPADEO */
+@keyframes flashPokemon {
+  0% { background-color: black; opacity: 1; }
+  10% { background-color: white; }
+  20% { background-color: black; }
+  30% { background-color: white; }
+  40% { background-color: black; }
+  /* Se queda negra un ratito para mostrar la pokebola */
+  80% { background-color: black; opacity: 1; } 
+  /* Se desvanece para revelar tu fondo 3D */
+  100% { background-color: black; opacity: 0; visibility: hidden; } 
+}
+
+@keyframes aparecerPokebola {
+  0%, 40% { 
+    opacity: 0; 
+    transform: scale(0.5) rotate(0deg); 
+  }
+  50% { 
+    opacity: 1; 
+  }
+  80% {
+    opacity: 1;
+    transform: scale(3) rotate(720deg); /* Gira y se hace gigante */
+  }
+  100% {
+    opacity: 0; /* Desaparece junto con el fondo negro */
+    transform: scale(5) rotate(1080deg);
+  }
+}
+
+/* =========================================
+   INTERFAZ DE COMBATE
+   ========================================= */
+.interfaz-batalla {
+  width: 100%;
+  height: 100%;
+  position: relative; /* Todo lo de adentro se posiciona basado en la pantalla */
+  font-family: 'Press Start 2P', cursive;
+}
+
+/* --- SPRITES EN EL CAMPO --- */
+.sprite-batalla {
+  position: absolute;
+  image-rendering: pixelated;
+  
+  filter: drop-shadow(0px 15px 5px rgba(0,0,0,0.4)); 
+}
+
+.sprite-batalla.enemigo {
+  top: 35%;
+  right: 30%;
+  height: 220px;
+}
+
+.sprite-batalla.jugador {
+  bottom: 15%;
+  left: 20%;
+  height: 380px; /* Más grande porque está cerca de la cámara */
+  z-index: 10;
+}
+
+/* --- BARRAS DE VIDA (HUD) --- */
+.hud-enemigo, .hud-jugador {
+  position: absolute;
+  background-color: rgba(30, 41, 59, 0.9);
+  border-radius: 0 0 20px 0;
+  padding: 20px 25px;
+  width: 450px;
+  box-shadow: 5px 5px 0px rgba(0,0,0,0.5);
+}
+
+.hud-enemigo {
+  top: 8%;
+  right: 5%;
+  border-radius: 0 0 0 20px; /* Invertimos el borde para el enemigo */
+  border-left: 8px solid #fbbf24;
+}
+
+.hud-jugador {
+  bottom: 58%; /* Más o menos a media altura izquierda */
+  left: 5%;
+  border-right: 8px solid #38bdf8;
+}
+
+.info-basica {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  color: white;
+  margin-bottom: 10px;
+  text-transform: uppercase;
+}
+
+.info-basica .nombre { font-size: 1.6rem; text-shadow: 2px 2px #000; }
+.info-basica .nivel { font-size: 1rem; color: #fbbf24; }
+
+.barra-hp-contenedor {
+  display: flex;
+  align-items: center;
+  background-color: #475569;
+  border-radius: 10px;
+  padding: 3px;
+  border: 2px solid #0f172a;
+}
+
+.etiqueta-hp {
+  background-color: #f59e0b;
+  color: #000;
+  font-size: 0.6rem;
+  padding: 3px 6px;
+  border-radius: 5px;
+  margin-right: 5px;
+  font-weight: bold;
+}
+
+.barra-fondo {
+  flex-grow: 1;
+  height: 10px;
+  background-color: #94a3b8;
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.barra-salud.verde {
+  width: 100%; /* Cambiará con daño */
+  height: 100%;
+  background: linear-gradient(90deg, #22c55e, #4ade80);
+}
+
+.hp-numerico {
+  text-align: right;
+  color: white;
+  font-size: 0.8rem;
+  margin-top: 8px;
+  text-shadow: 1px 1px #000;
+}
+
+/* --- PANEL INFERIOR Y BOTONES --- */
+.panel-inferior {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  padding: 20px 50px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  box-sizing: border-box;
+}
+
+.indicador-equipo {
+  display: flex;
+  gap: 10px;
+  background-color: rgba(0,0,0,0.5);
+  padding: 10px 20px;
+  border-radius: 20px;
+}
+
+.icono-pokebola-mini {
+  width: 60px;
+  height: 60px;
+  filter: drop-shadow(2px 2px 0px #000);
+}
+
+/* LA MAGIA DEL MENÚ EN ROMBO */
+.menu-acciones {
+  position: relative;
+  width: 450px;
+  height: 180px;
+
+  transform: scale(1.5);
+  transform-origin: bottom right;
+}
+
+.btn-hex {
+  position: absolute;
+  width: 200px;
+  height: 60px;
+  color: white;
+  font-family: 'Press Start 2P', cursive;
+  font-size: 0.9rem;
+  border: none;
+  cursor: pointer;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  text-shadow: 2px 2px 0px rgba(0,0,0,0.8);
+  transition: transform 0.1s;
+  
+  /* Esto recorta el botón para darle la forma hexagonal del juego */
+  clip-path: polygon(15% 0, 85% 0, 100% 50%, 85% 100%, 15% 100%, 0 50%);
+}
+
+.btn-hex:hover { filter: brightness(1.2); transform: scale(1.05); z-index: 20; }
+.btn-hex:active { transform: scale(0.95); }
+
+.mini-sprite-btn { height: 40px; image-rendering: pixelated; }
+
+/* Colores e inclinaciones para acomodarlos en forma de rombo */
+.btn-luchar { 
+  top: 0; left: 125px; 
+  background: linear-gradient(135deg, #ef4444, #991b1b); 
+  border-bottom: 4px solid #7f1d1d;
+  z-index: 10;
+}
+
+.btn-mochila { 
+  top: 50px; left: 0; 
+  background: linear-gradient(135deg, #eab308, #854d0e); 
+}
+
+.btn-pokemon { 
+  top: 50px; right: 0; 
+  background: linear-gradient(135deg, #22c55e, #14532d); 
+}
+
+.btn-huir { 
+  bottom: 10px; left: 125px; 
+  background: linear-gradient(135deg, #3b82f6, #1e3a8a); 
+}
+
+.panel-inferior {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  padding: 20px 50px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end; /* Alinea los elementos a la base */
+  box-sizing: border-box;
+  gap: 20px;
+}
+
+/* --- PANEL INFERIOR Y BOTONES --- */
+.panel-inferior {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  padding: 20px 50px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  box-sizing: border-box;
+}
+
+/* CAJA DE TEXTO FLOTANTE */
+.caja-texto {
+  position: absolute;
+  bottom: 120px; /* Queda flotando justo encima de las pokébolas */
+  left: 50px;
+  background-color: rgba(15, 23, 42, 0.9);
+  border: 4px solid #475569;
+  border-radius: 10px;
+  padding: 15px 25px;
+  color: white;
+  width: 500px; 
+  height: auto;
+  min-height: 80px;
+  font-family: 'Press Start 2P', cursive;
+  font-size: 1rem;
+  line-height: 1.6;
+  box-shadow: inset 0px 0px 15px rgba(0,0,0,0.8);
+  outline: 2px solid white;
+  outline-offset: -8px;
+  opacity: 0; /* Oculta por defecto para que la animación la muestre */
+  pointer-events: none; /* Evita que el cuadro estorbe si pasas el mouse */
+}
+
+/* LA ANIMACIÓN DE APARECER Y DESAPARECER */
+.animacion-desvanecer {
+  animation: aparecerYDesaparecer 4s forwards;
+}
+
+@keyframes aparecerYDesaparecer {
+  0% { opacity: 0; transform: translateY(10px); }
+  10% { opacity: 1; transform: translateY(0); }
+  80% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-10px); visibility: hidden; }
+}
+
+/* BOTONES DE ATAQUE */
+.btn-hex.btn-ataque {
+  background: linear-gradient(135deg, #f87171, #dc2626);
+}
+.btn-hex.btn-cancelar {
+  background: linear-gradient(135deg, #94a3b8, #475569);
+}
+
+/* =========================================
+   NUEVO MENÚ DE EQUIPO (SUB-MENÚ)
+   ========================================= */
+.menu-equipo {
+  background-color: rgba(15, 23, 42, 0.95);
+  border: 4px solid #38bdf8;
+  border-radius: 15px;
+  padding: 15px;
+  width: 500px;
+  box-shadow: 0px 10px 25px rgba(0,0,0,0.8);
+  /* Un pequeño zoom para que concuerde con el tamaño del menú de rombo */
+  transform: scale(1.1); 
+  transform-origin: bottom right;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.titulo-equipo-mini {
+  margin: 0;
+  color: #fbbf24;
+  font-size: 0.9rem;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.grilla-equipo-mini {
+  display: grid;
+  grid-template-columns: 1fr 1fr; /* Dos columnas */
+  gap: 10px;
+}
+
+.tarjeta-poke-mini {
+  background-color: #1e293b;
+  border: 2px solid #475569;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  padding: 8px;
+  cursor: pointer;
+  color: white;
+  font-family: 'Press Start 2P', cursive;
+  text-align: left;
+  transition: all 0.2s;
+}
+
+.tarjeta-poke-mini:hover {
+  background-color: #334155;
+  border-color: #38bdf8;
+  transform: scale(1.05);
+}
+
+/* Resalta al Pokémon que ya está en batalla */
+.tarjeta-poke-mini.activo {
+  border-color: #22c55e;
+  background-color: #14532d;
+}
+
+.tarjeta-poke-mini img {
+  width: 50px;
+  height: 50px;
+  image-rendering: pixelated;
+  margin-right: 10px;
+}
+
+.datos-poke-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.datos-poke-mini .nom { font-size: 0.7rem; color: #38bdf8; }
+.datos-poke-mini .lvl { font-size: 0.5rem; color: #fbbf24; }
+.datos-poke-mini .hp { font-size: 0.5rem; color: #cbd5e1; }
+
+.btn-cancelar-equipo {
+  align-self: center;
+  background: linear-gradient(135deg, #94a3b8, #475569);
+  color: white;
+  border: 3px solid #334155;
+  border-radius: 8px;
+  font-family: 'Press Start 2P', cursive;
+  padding: 10px 30px;
+  cursor: pointer;
+  font-size: 0.7rem;
+}
+
+.btn-cancelar-equipo:hover { filter: brightness(1.2); }
+
+/* =========================================
+   ANIMACIONES DE CAMBIO DE POKÉMON
+   ========================================= */
+
+/* Animación cuando el Pokémon regresa a su Pokébola */
+.animacion-retirada {
+  animation: retirarPokemon 1.2s forwards;
+}
+
+@keyframes retirarPokemon {
+  0% {
+    filter: drop-shadow(0px 15px 5px rgba(0,0,0,0.4)) brightness(1) grayscale(0%);
+    transform: translateX(0) scale(1);
+    opacity: 1;
+  }
+  40% {
+    /* Se vuelve blanco puro por el brillo extremo */
+    filter: drop-shadow(0px 0px 20px white) brightness(10) grayscale(100%);
+    transform: translateX(0) scale(1.1);
+    opacity: 1;
+  }
+  100% {
+    filter: drop-shadow(0px 0px 10px white) brightness(10) grayscale(100%);
+    /* Se mueve hacia la izquierda (hacia el entrenador) y se encoge */
+    transform: translateX(-150px) scale(0); 
+    opacity: 0;
+  }
+}
+
+/* Animación cuando el nuevo Pokémon sale a la batalla */
+.animacion-entrada {
+  animation: entrarPokemon 0.6s ease-out forwards;
+}
+
+@keyframes entrarPokemon {
+  0% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  50% {
+    transform: scale(1.1); /* Efecto rebote */
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}

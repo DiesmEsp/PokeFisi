@@ -69,6 +69,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 
 # Asegurar que backend/ esté en sys.path para las importaciones
@@ -96,6 +97,13 @@ app = FastAPI(
     version="1.0.0",
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Permite que tu localhost:5173 se conecte
+    allow_credentials=True,
+    allow_methods=["*"],  # Permite los métodos POST, GET, OPTIONS
+    allow_headers=["*"],
+)
 # Carga inicial del catálogo de datos. Estas listas son de solo lectura y se usan
 # como fuente de verdad para los endpoints HTTP y para resolver sprites/moves.
 POKEMONS: List[Pokemon] = Pokemon.load_all_from_json("data/pokemon.json")
