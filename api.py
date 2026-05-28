@@ -666,6 +666,24 @@ async def set_move(payload: Dict[str, Any]) -> Dict[str, Any]:
         updated_player=player_name,
     )
 
+    # ── Aprendizaje post-batalla: si alguien KO, notificar a la IA evolutiva ──
+    if resultado_orquestador.get("ko"):
+        try:
+            from src.bots.bot3 import learn_from_battle as learn_evo
+        except ImportError:
+            learn_evo = None
+
+        if learn_evo is not None:
+            for nombre_ia, obj_ia in [(player_name, attacker_obj), (target_name, defender_obj)]:
+                if obj_ia.tipo == "IA" and obj_ia.nivel == "DIFICIL":
+                    propio_total = sum(p.current_hp for p in obj_ia.team)
+                    propio_max = sum(p.stats.get("hp", 1) for p in obj_ia.team)
+                    otro = defender_obj if nombre_ia == player_name else attacker_obj
+                    rival_total = sum(p.current_hp for p in otro.team)
+                    rival_max = sum(p.stats.get("hp", 1) for p in otro.team)
+                    gano = rival_total == 0 and propio_total > 0
+                    learn_evo(gano, propio_total, rival_total, propio_max, rival_max)
+
     return {
         "status": "ok",
         "move": move,

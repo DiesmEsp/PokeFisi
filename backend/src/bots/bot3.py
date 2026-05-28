@@ -1,16 +1,32 @@
+"""Bot DIFICIL con optimización evolutiva.
+
+Reemplaza el enfoque anterior (KNN) con un algoritmo evolutivo que
+optimiza los pesos de la heurística de puntuación a través de las batallas.
+
+Estrategia:
+    - Entre batallas: evolución de una población de vectores de peso
+    - Decisión: scoring heurístico con pesos evolucionados
+"""
+
+from __future__ import annotations
+
 import copy
-import os
 import random
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.pokemon import Pokemon
 from src.movimiento import Movimiento
 from src.calculos import calcular_daño, obtener_multiplicador_tipo
-from src.bots.knn_memory import KNNMemory
+from src.bots.evo_optimizer import EvolutionaryOptimizer, Individual
 
 TOP_K = 3
 
+EPSILON_INIT = 0.10
+EPSILON_MIN = 0.02
+EPSILON_DECAY = 0.995
+
 # ──────────────────────────── Helpers ────────────────────────────
+
 
 def obtener_nombre(entry: Any) -> Optional[str]:
     if entry is None:
@@ -78,6 +94,7 @@ def suma_max_hp(team: List[Dict[str, Any]]) -> int:
 
 # ──────────────────────── Acciones posibles ────────────────────────
 
+
 def _acciones_posibles(player: Dict[str, Any]) -> List[Dict[str, Any]]:
     equipo = player.get("team", []) or []
     acciones: List[Dict[str, Any]] = []
@@ -102,9 +119,10 @@ def _acciones_posibles(player: Dict[str, Any]) -> List[Dict[str, Any]]:
     return acciones
 
 
-# ──────────────────────── Daño esperado ────────────────────────
+# ──────────────────────── Danio esperado ────────────────────────
 
-def _daño_esperado(atacante: Dict[str, Any], move_name: str, defensor: Dict[str, Any]) -> float:
+
+def _danio_esperado(atacante: Dict[str, Any], move_name: str, defensor: Dict[str, Any]) -> float:
     if obtener_hp(defensor) <= 0 or not move_name:
         return 0.0
 
@@ -147,6 +165,7 @@ def _daño_esperado(atacante: Dict[str, Any], move_name: str, defensor: Dict[str
 
 # ──────────────────── Componentes del score ────────────────────
 
+
 def _hp_team_ratio(player: Dict[str, Any]) -> float:
     total = suma_hp(player.get("team", []))
     max_total = suma_max_hp(player.get("team", []))
@@ -162,7 +181,7 @@ def _hp_score(accion: Dict[str, Any], p1: Dict[str, Any], p2: Dict[str, Any]) ->
     if accion["tipo"] == "ataque":
         activo = equipo[0] if equipo else {}
         rival = p2.get("team", [])[0] if p2.get("team") else {}
-        dmg = _daño_esperado(activo, accion["valor"], rival)
+        dmg = _danio_esperado(activo, accion["valor"], rival)
         dmg_ratio = dmg / max(obtener_max_hp(rival), 1)
         ko_bonus = 0.7 if dmg >= obtener_hp(rival) else (0.3 if dmg >= obtener_hp(rival) * 0.75 else 0.0)
         return own_ratio * 0.2 + min(dmg_ratio, 1.5) * 0.7 + ko_bonus
@@ -170,7 +189,7 @@ def _hp_score(accion: Dict[str, Any], p1: Dict[str, Any], p2: Dict[str, Any]) ->
     entrante = next((p for p in equipo if obtener_nombre(p) == accion["valor"]), {})
     entrante_ratio = obtener_hp(entrante) / max(obtener_max_hp(entrante), 1)
     rival = p2.get("team", [])[0] if p2.get("team") else {}
-    best_dmg = max((_daño_esperado(rival, mv.get("nombre") or mv.get("name", ""), entrante) for mv in (obtener_moves(rival) or []) if isinstance(mv, dict)), default=0.0)
+    best_dmg = max((_danio_esperado(rival, mv.get("nombre") or mv.get("name", ""), entrante) for mv in (obtener_moves(rival) or []) if isinstance(mv, dict)), default=0.0)
     survival = 1.0 - best_dmg / max(obtener_max_hp(entrante), 1)
     return own_ratio * 0.25 + entrante_ratio * 0.20 + max(survival, 0) * 0.25
 
@@ -286,6 +305,7 @@ def _state_score(accion: Dict[str, Any], p1: Dict[str, Any], p2: Dict[str, Any])
 
 # ──────────────────── Look-ahead: riesgo de contraataque ────────────────────
 
+
 def _risk_score(accion: Dict[str, Any], p1: Dict[str, Any], p2: Dict[str, Any]) -> float:
     equipo = p1.get("team", []) or []
     rival = p2.get("team", [])[0] if p2.get("team") else {}
@@ -305,7 +325,7 @@ def _risk_score(accion: Dict[str, Any], p1: Dict[str, Any], p2: Dict[str, Any]) 
     best_retaliation = 0.0
     for mv in opp_moves:
         if isinstance(mv, dict):
-            dmg = _daño_esperado(rival, mv.get("nombre") or mv.get("name", ""), objetivo)
+            dmg = _danio_esperado(rival, mv.get("nombre") or mv.get("name", ""), objetivo)
             if dmg > best_retaliation:
                 best_retaliation = dmg
 
@@ -319,80 +339,53 @@ def _risk_score(accion: Dict[str, Any], p1: Dict[str, Any], p2: Dict[str, Any]) 
     return 1.0 - (best_retaliation / my_max) * 0.9
 
 
-# ──────────────────── Feature extraction for KNN ────────────────────
+# ──────────────────── Evaluación con pesos evolucionados ────────────────────
 
-def _extract_features(accion: Dict[str, Any], p1: Dict[str, Any], p2: Dict[str, Any]) -> List[float]:
-    equipo = p1.get("team", []) or []
-    activo = equipo[0] if equipo else {}
-    rival = p2.get("team", [])[0] if p2.get("team") else {}
-
-    hp_active = obtener_hp(activo) / max(obtener_max_hp(activo), 1)
-    hp_rival = obtener_hp(rival) / max(obtener_max_hp(rival), 1)
-    hp_team = suma_hp(equipo) / max(suma_max_hp(equipo), 1)
-    hp_opp_team = suma_hp(p2.get("team", [])) / max(suma_max_hp(p2.get("team", [])), 1)
-
-    return [
-        _hp_score(accion, p1, p2),
-        _speed_score(accion, p1, p2),
-        _type_score(accion, p1, p2),
-        _state_score(accion, p1, p2),
-        _risk_score(accion, p1, p2),
-        hp_active,
-        hp_rival,
-        hp_team,
-        hp_opp_team,
-        1.0 if accion["tipo"] == "ataque" else 0.0,
-    ]
-
-
-# ──────────────────── Fallback heuristic ────────────────────
 
 def _evaluar(
     accion: Dict[str, Any],
     p1: Dict[str, Any],
     p2: Dict[str, Any],
-    pesos: Tuple[float, float, float, float],
+    weights: List[float],
 ) -> float:
+    """Evaluá una acción usando un vector de pesos evolucionado.
+
+    weights = [w_hp, w_speed, w_type, w_state, w_risk, switch_base, switch_hp_scale]
+    """
     score = (
-        _hp_score(accion, p1, p2) * pesos[0]
-        + _speed_score(accion, p1, p2) * pesos[1]
-        + _type_score(accion, p1, p2) * pesos[2]
-        + _state_score(accion, p1, p2) * pesos[3]
-        + _risk_score(accion, p1, p2) * 0.30
+        _hp_score(accion, p1, p2) * weights[0]
+        + _speed_score(accion, p1, p2) * weights[1]
+        + _type_score(accion, p1, p2) * weights[2]
+        + _state_score(accion, p1, p2) * weights[3]
+        + _risk_score(accion, p1, p2) * weights[4]
     )
     if accion["tipo"] == "cambio":
         activo = p1.get("team", [{}])[0]
         hp_pct = obtener_hp(activo) / max(obtener_max_hp(activo), 1)
-        score *= 0.5 + 0.3 * (1 - hp_pct)
+        score *= weights[5] + weights[6] * (1.0 - hp_pct)
     return score
 
 
-# ──────────────────── KNN memory (persistente) ────────────────────
+# ──────────────────── Optimizador evolutivo (persistente) ────────────────────
 
-MEMORY_PATH = os.path.join(os.path.dirname(__file__), "knn_memory.json")
-_memory: KNNMemory = KNNMemory(k=5, max_size=5000)
-_epsilon: float = 0.10
-_battle_history: List[List[float]] = []
+_optimizer: EvolutionaryOptimizer = EvolutionaryOptimizer()
+_epsilon: float = EPSILON_INIT
 
 
-def _load_memory() -> None:
-    try:
-        _memory.load_json(MEMORY_PATH)
-    except Exception:
-        pass
+
+def _load_optimizer() -> None:
+    _optimizer.load()
 
 
-def _save_memory() -> None:
-    try:
-        _memory.save_json(MEMORY_PATH)
-    except Exception:
-        pass
+def _save_optimizer() -> None:
+    _optimizer.save()
 
 
-_load_memory()
+_load_optimizer()
 
 
 # ──────────────────── Entry Point ────────────────────
+
 
 def ejecutar_IA_dificil(
     player1: Dict[str, Any],
@@ -405,53 +398,28 @@ def ejecutar_IA_dificil(
     if not acciones:
         return {"tipo": "ataque", "valor": "Terremoto"}
 
-    # ── Paso 1: Scoring heurístico de todas las acciones ──
-    pesos = (
-        float(p1.get("peso1") or 0.55),
-        float(p1.get("peso2") or 0.10),
-        float(p1.get("peso3") or 0.25),
-        float(p1.get("peso4") or 0.10),
-    )
-    scored = [(a, _evaluar(a, p1, p2, pesos)) for a in acciones]
+    # ── Paso 1: Obtener el mejor individuo ──
+    best = _optimizer.get_best()
+
+    # ── Paso 2: Scoring y epsilon-greedy ──
+    scored = [(a, _evaluar(a, p1, p2, best.weights)) for a in acciones]
     scored.sort(key=lambda x: -x[1])
 
-    # ── Paso 2: Filtrar top-K candidatos ──
-    k = min(TOP_K, len(scored))
-    candidatos = [s[0] for s in scored[:k]]
-
-    # ── Paso 3: Cold start → mejor según heurística ──
-    if _memory.size() < _memory.k * 2:
-        mejor = candidatos[0]
-        _battle_history.append(_extract_features(mejor, p1, p2))
-        return {"tipo": mejor["tipo"], "valor": mejor["valor"]}
-
-    # ── Paso 4: Exploración (acotada a top-K) ──
+    # Exploración epsilon-greedy (acotada a top-K)
     if random.random() < _epsilon:
-        accion = random.choice(candidatos)
-        _battle_history.append(_extract_features(accion, p1, p2))
-        return {"tipo": accion["tipo"], "valor": accion["valor"]}
+        k = min(TOP_K, len(scored))
+        best_action = random.choice([s[0] for s in scored[:k]])
+    else:
+        best_action = scored[0][0]
 
-    # ── Paso 5: Explotación — KNN desempata entre candidatos ──
-    mejor_accion = None
-    mejor_valor = -float("inf")
-    for accion in candidatos:
-        feat = _extract_features(accion, p1, p2)
-        valor = _memory.predict(feat)
-        if valor > mejor_valor:
-            mejor_valor = valor
-            mejor_accion = accion
-
-    if mejor_accion is None:
-        return {"tipo": "ataque", "valor": "Terremoto"}
-
-    _battle_history.append(_extract_features(mejor_accion, p1, p2))
-    return {"tipo": mejor_accion["tipo"], "valor": mejor_accion["valor"]}
+    return {"tipo": best_action["tipo"], "valor": best_action["valor"]}
 
 
 # ──────────────────── Aprendizaje ────────────────────
 
+
 def reset_history() -> None:
-    _battle_history.clear()
+    pass
 
 
 def learn_from_battle(
@@ -462,11 +430,9 @@ def learn_from_battle(
     opp_max: float,
 ) -> None:
     global _epsilon
-    hp_ratio = own_hp / max(own_max, 1)
-    opp_ratio = opp_hp / max(opp_max, 1)
-    reward = (1.0 if won else 0.0) + hp_ratio * 0.3 - opp_ratio * 0.2
-    for feat in _battle_history:
-        _memory.add(feat, reward)
-    _epsilon = max(0.02, _epsilon * 0.995)
-    _save_memory()
-    _battle_history.clear()
+
+    fitness = _optimizer.update_fitness(won, own_hp, opp_hp, own_max, opp_max)
+    _optimizer.evolve()
+
+    _epsilon = max(EPSILON_MIN, _epsilon * EPSILON_DECAY)
+    _save_optimizer()
