@@ -1,10 +1,10 @@
 import copy
 from typing import Any, Dict, List, Optional, Tuple
 
-from backend.src.pokemon import Pokemon
-from backend.src.movimiento import Movimiento
-from backend.src.orquestador.turno import crear_accion, ejecutar_turno
-from backend.src.calculos import calcular_daño
+from src.pokemon import Pokemon
+from src.movimiento import Movimiento
+from src.orquestador.turno import crear_accion, ejecutar_turno
+from src.calculos import calcular_daño
 
 
 def obtener_nombre(entry: Any) -> Optional[str]:
@@ -309,5 +309,7 @@ def ejecutar_IA_heuristica(
 
     _value, action = _minimax_max(p1d, p2d, profundidad, float("-inf"), float("inf"))
     if action:
+        print(f"[Bot2] Decisión minimax: tipo={action['tipo']}, valor={action['valor']} (score={_value})")
         return {"tipo": action["tipo"], "valor": action["valor"]}
-    return {"tipo": "ataque", "valor": "Placaje"}
+    print(f"[Bot2] ⚠️ FALLBACK: minimax no encontró acción. score={_value}")
+    return {"tipo": "ataque", "valor": "Terremoto"}

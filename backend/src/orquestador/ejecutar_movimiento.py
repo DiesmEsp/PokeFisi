@@ -22,7 +22,6 @@ def _get_movimiento(nombre_movimiento: str) -> Movimiento:
     """Busca y retorna el objeto Movimiento desde el JSON."""
     global _MOVES_DB  # noqa: PLW0603
     if not _MOVES_DB:
-        # Usamos el método que ya definió tu equipo en movimiento.py
         todos_los_movimientos = Movimiento.load_all_from_json("data/moves.json")
         for m in todos_los_movimientos:
             _MOVES_DB[m.nombre.lower()] = m
@@ -38,6 +37,7 @@ def ejecutar_movimiento(
     player: Optional[Dict[str, Any]] = None,
     move: Optional[str] = None,
     target: Optional[Dict[str, Any]] = None,
+    ignorar_ia: bool = False,  # <-- FRENO DE RECURSIÓN
     **kwargs: Any,
 ) -> Dict[str, Any]:
     
@@ -48,11 +48,74 @@ def ejecutar_movimiento(
     if not move:
         raise ValueError("No se indicó el movimiento a ejecutar.")
 
+    # Si el oponente es IA y no venimos desde un llamado interno de turno.py:
+    if not ignorar_ia and target.get("tipo", "").upper() == "IA":
+        
+        from src.orquestador.ia_router import decidir_accion_ia
+        from src.orquestador.turno import crear_accion, ejecutar_turno
+        
+        accion_humano = crear_accion(player, "ataque", move, target)
+        decision_ia = decidir_accion_ia(target, player)
+        accion_ia = crear_accion(target, decision_ia["tipo"], decision_ia["valor"], player)
+        
+        resultados = ejecutar_turno(accion_humano, accion_ia)
+        
+        mensajes_turno = []
+        daño_total = 0
+        for res in resultados:
+            if "mensajes_combate" in res:
+                mensajes_turno.extend(res["mensajes_combate"])
+            if "mensaje" in res and res["mensaje"]:
+                mensajes_turno.append(res["mensaje"])
+            if "daño" in res:
+                daño_total += res["daño"]
+
+        # --- Auto-cambio IA ---
+        ai_team = target.get("team", [])
+        if ai_team and ai_team[0].get("current_hp", 0) <= 0:
+            for i in range(1, len(ai_team)):
+                if ai_team[i].get("current_hp", 0) > 0:
+                    from src.orquestador.cambio_pokemon import cambio_pokemon
+                    next_poke = ai_team[i].get("name") or ai_team[i].get("nombre")
+                    if next_poke:
+                        target["team"] = cambio_pokemon(player=target, to_pokemon=next_poke)
+                        mensajes_turno.append(f"¡El Pokémon de la IA se debilitó! El oponente envió a {next_poke}.")
+                    break
+
+        # --- Auto-cambio Humano ---
+        hu_team = player.get("team", [])
+        if hu_team and hu_team[0].get("current_hp", 0) <= 0:
+            next_hu = None
+            for i in range(1, len(hu_team)):
+                if hu_team[i].get("current_hp", 0) > 0:
+                    next_hu = hu_team[i].get("name") or hu_team[i].get("nombre")
+                    break
+            if next_hu:
+                from src.orquestador.cambio_pokemon import cambio_pokemon
+                player["team"] = cambio_pokemon(player=player, to_pokemon=next_hu)
+                mensajes_turno.append(f"¡Tu Pokémon se debilitó! ¡Adelante, {next_hu}!")
+            else:
+                mensajes_turno.append("¡Todos tus Pokémon se han debilitado!")
+
+        ia_todos_ko = all(p.get("current_hp", 0) <= 0 for p in target.get("team", []))
+        hu_todos_ko = all(p.get("current_hp", 0) <= 0 for p in player.get("team", []))
+
+        return {
+            "atacante": player["team"][0],
+            "defensor": target["team"][0],
+            "daño": daño_total,  # <-- Mantenemos el daño para el frontend
+            "mensajes": mensajes_turno,
+            "ko": ia_todos_ko or hu_todos_ko, # <-- Finaliza si todos mueren
+            "turno_interrumpido": False,
+            "player_actualizado": player,
+            "target_actualizado": target
+        }
+
     # 1. Convertir diccionarios a objetos
     atacante = Pokemon.from_dict(player["team"][0])
     defensor = Pokemon.from_dict(target["team"][0])
 
-    # 2. Obtener el objeto Movimiento completo (con potencia, tipo, etc.)
+    # 2. Obtener el objeto Movimiento completo
     movimiento_obj = _get_movimiento(move)
 
     mensajes: List[str] = []
