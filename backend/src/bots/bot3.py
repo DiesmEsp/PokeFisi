@@ -403,7 +403,7 @@ def ejecutar_IA_dificil(
 
     acciones = _acciones_posibles(p1)
     if not acciones:
-        return {"tipo": "ataque", "valor": "Placaje"}
+        return {"tipo": "ataque", "valor": "Terremoto"}
 
     # ── Paso 1: Scoring heurístico de todas las acciones ──
     pesos = (
@@ -442,7 +442,7 @@ def ejecutar_IA_dificil(
             mejor_accion = accion
 
     if mejor_accion is None:
-        return {"tipo": "ataque", "valor": "Placaje"}
+        return {"tipo": "ataque", "valor": "Terremoto"}
 
     _battle_history.append(_extract_features(mejor_accion, p1, p2))
     return {"tipo": mejor_accion["tipo"], "valor": mejor_accion["valor"]}

@@ -81,11 +81,8 @@ def decidir_accion_ia(player_ia_dict: Dict[str, Any], player_humano_dict: Dict[s
             decision_bruta = resultado
             
         elif nivel == "DIFICIL":
-            # Cuando Diego pase el bot3, se importa y se ejecuta aquí.
-            # from src.bots.bot3 import ejecutar_IA_dificil
-            # pesos = [config.get(f"peso{i}", 0.25) for i in range(1, 5)]
-            # decision_bruta = ejecutar_IA_dificil(ia_copy, humano_copy, pesos)
-            decision_bruta = {"tipo": "ataque", "valor": "Terremoto"}
+            from src.bots.bot3 import ejecutar_IA_dificil
+            decision_bruta = ejecutar_IA_dificil(ia_copy, humano_copy)
             
     except Exception as e:
         import traceback
