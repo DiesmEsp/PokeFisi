@@ -13,6 +13,9 @@ from typing import Any, Dict, List, Tuple
 from .cambio_pokemon import cambio_pokemon
 from .ejecutar_movimiento import ejecutar_movimiento
 
+from src.calculos import aplicar_daño_estado
+from src.pokemon import Pokemon
+
 ACCION_CAMBIO = "cambio"
 ACCION_ATAQUE = "ataque"
 
@@ -140,5 +143,36 @@ def ejecutar_turno(accion_j1: Dict[str, Any], accion_j2: Dict[str, Any]) -> List
                 "mensajes_combate": res_ataque["mensajes"],
                 "daño": res_ataque["daño"]
             })
+
+    # ── Fase final: Daño residual por estados (veneno/quemadura) ──
+    # Se aplica al cierre del turno a AMBOS Pokémon activos que sigan vivos.
+    for accion in (primero, segundo):
+        equipo = accion["player"].get("team", [])
+        if not equipo:
+            continue
+        poke_dict = equipo[0]
+        if poke_dict.get("current_hp", 0) <= 0:
+            continue
+        if not poke_dict.get("state"):
+            continue
+
+        poke_obj = Pokemon.from_dict(poke_dict)
+        daño_estado, msj_estado = aplicar_daño_estado(poke_obj)
+        if msj_estado:
+            equipo[0] = poke_obj.to_dict()
+            resultados.append({
+                "jugador": accion["player"].get("name", "Desconocido"),
+                "tipo": "estado",
+                "ejecutado": True,
+                "mensaje": msj_estado,
+                "daño_estado": daño_estado,
+            })
+            if not poke_obj.esta_consciente():
+                resultados.append({
+                    "jugador": accion["player"].get("name", "Desconocido"),
+                    "tipo": "estado",
+                    "ejecutado": True,
+                    "mensaje": f"¡{poke_obj.name} se ha debilitado por su estado!",
+                })
 
     return resultados

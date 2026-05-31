@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from src.calculos import aplicar_daño_estado, ejecutar_ataque
+from src.calculos import ejecutar_ataque
 from src.movimiento import Movimiento
 from src.pokemon import Pokemon
 
@@ -139,13 +139,7 @@ def ejecutar_movimiento(
     if ko:
         mensajes.append(f"¡{defensor.name} se ha debilitado!")
 
-    # 5. Aplicar daño por veneno/quemadura al atacante
-    if atacante.esta_consciente():
-        daño_estado, msj_estado = aplicar_daño_estado(atacante)
-        if msj_estado:
-            mensajes.append(msj_estado)
-        if not atacante.esta_consciente():
-            mensajes.append(f"¡{atacante.name} se ha debilitado por su estado!")
+    # (Daño residual por estados se aplica centralizadamente en turno.py al final del turno)
 
     # 6. Guardar los objetos modificados de vuelta en los diccionarios
     player["team"][0] = atacante.to_dict()

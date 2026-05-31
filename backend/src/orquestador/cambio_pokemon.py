@@ -68,7 +68,7 @@ def cambio_pokemon(
     # 2. Validar que el Pokémon destino no esté debilitado
     destino = equipo[indice]
     #hp_actual = destino.get("stats", {}).get("hp", 0)
-    hp_actual = destino.get("current_hp", 0) 
+    hp_actual = destino.get("current_hp", 0)
     if hp_actual <= 0:
         raise ValueError(
             f"No se puede cambiar a {destino.get('name', '?')}: está debilitado (HP = 0)."
