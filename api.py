@@ -84,6 +84,9 @@ from backend.src.orquestador import combat_tipe as orc_combat_tipe
 from backend.src.orquestador import ejecutar_movimiento as orc_ejecutar_movimiento
 from backend.src.orquestador import ia_level as orc_ia_level
 from backend.src.orquestador import selector_pokemones as orc_selector_pokemones
+from backend.src.orquestador.ia_router import decidir_accion_ia as orc_decidir_accion_ia
+from backend.src.orquestador.turno import crear_accion as orc_crear_accion
+from backend.src.orquestador.turno import ejecutar_turno as orc_ejecutar_turno
 from backend.src.player import Player
 from backend.src.pokemon import Pokemon
 
@@ -666,6 +669,24 @@ async def set_move(payload: Dict[str, Any]) -> Dict[str, Any]:
         updated_player=player_name,
     )
 
+    # ── Aprendizaje post-batalla: si alguien KO, notificar a la IA evolutiva ──
+    if resultado_orquestador.get("ko"):
+        try:
+            from src.bots.bot3 import learn_from_battle as learn_evo
+        except ImportError:
+            learn_evo = None
+
+        if learn_evo is not None:
+            for nombre_ia, obj_ia in [(player_name, attacker_obj), (target_name, defender_obj)]:
+                if obj_ia.tipo == "IA" and obj_ia.nivel == "DIFICIL":
+                    propio_total = sum(p.current_hp for p in obj_ia.team)
+                    propio_max = sum(p.stats.get("hp", 1) for p in obj_ia.team)
+                    otro = defender_obj if nombre_ia == player_name else attacker_obj
+                    rival_total = sum(p.current_hp for p in otro.team)
+                    rival_max = sum(p.stats.get("hp", 1) for p in otro.team)
+                    gano = rival_total == 0 and propio_total > 0
+                    learn_evo(gano, propio_total, rival_total, propio_max, rival_max)
+
     return {
         "status": "ok",
         "move": move,
@@ -677,63 +698,185 @@ async def set_move(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.post("/set/changes", summary="Enviar cambio de pokemon al orquestador")
 async def set_changes(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Cambia el Pokémon activo del jugador.
+    """Cambia el Pokémon activo y procesa un turno completo contra el rival.
 
-    === Flujo ===
-    1. El frontend indica a qué Pokémon quiere cambiar.
-    2. Se llama a ``cambio_pokemon()`` (orquestador) que realiza el swap
-       en el vector del equipo (posición 0 = nuevo activo).
-    3. Se actualiza el ``Player`` y ``TEAM_STATES``.
-    4. Se difunde el estado completo por ``ws/teams``.
+    === Flujo (vs IA) ===
+    1. El frontend indica a qué Pokémon quiere cambiar y quién es el rival.
+    2. Se obtiene la decisión de la IA vía ``ia_router``.
+    3. Se arman ambas acciones (cambio humano + acción IA) y se envían a
+       ``ejecutar_turno()``, que resuelve prioridad (cambio siempre primero).
+    4. El ataque del rival impacta al **nuevo** Pokémon que acaba de entrar.
+    5. Se aplican daños residuales por estados y se actualizan los estados globales.
+    6. Se devuelve la **misma estructura** que ``/set/moves``.
 
     === Payload esperado ===
     ```json
     {
       "player": "Jugador1",
-      "to_pokemon": "Lucario"
+      "to_pokemon": "Lucario",
+      "target": "IA_Oponente"
     }
     ```
 
-    NOTA: ``current_pokemon`` fue eliminado. El Pokémon activo se deriva
-    de la posición 0 del vector. ``cambio_pokemon()`` se encarga del swap.
+    Si no se envía ``target``, se auto-detecta al oponente registrado.
     """
-    player_name = payload.get("player")
-    to_pokemon = payload.get("to_pokemon") or payload.get("pokemon")
-    
+    data = payload or {}
+    player_name = data.get("player")
+    to_pokemon = data.get("to_pokemon") or data.get("pokemon")
+    target_name = data.get("target")
+
     if not player_name or not to_pokemon:
         raise HTTPException(status_code=400, detail="Debe indicar player y to_pokemon")
 
-    # 1. Buscar al jugador REAL en la memoria global (Igual que en set_moves)
-    # Asumo que PLAYERS es el diccionario global donde guardan a los jugadores
     player_obj = PLAYERS.get(player_name)
     if not player_obj:
-        raise HTTPException(status_code=404, detail=f"Jugador '{player_name}' no existe.")
+        raise HTTPException(
+            status_code=404,
+            detail=f"Jugador '{player_name}' no existe. Usa /set/vector_pokemon primero.",
+        )
 
-    player_data = player_obj.to_dict()
+    # ── Auto-detectar oponente si no se especificó ──
+    if not target_name:
+        for name in PLAYERS:
+            if name != player_name:
+                target_name = name
+                break
 
-    # 2. Llamar a tu orquestador y GUARDAR el vector con las posiciones intercambiadas
-    equipo_actualizado = orc_cambio_pokemon(
-        player=player_data,
-        from_pokemon=payload.get("from_pokemon"),
-        to_pokemon=to_pokemon,
-        payload=payload,
+    defender_obj = PLAYERS.get(target_name) if target_name else None
+
+    # ── Ruta rápida: sin oponente IA → swap simple (PvP / sin rival) ──
+    if not defender_obj or defender_obj.tipo.upper() != "IA":
+        player_data = player_obj.to_dict()
+        equipo_actualizado = orc_cambio_pokemon(
+            player=player_data,
+            from_pokemon=data.get("from_pokemon"),
+            to_pokemon=to_pokemon,
+            payload=data,
+        )
+        player_obj.set_team(equipo_actualizado)
+        _update_team_state_for_player(player_name)
+        await _broadcast_team_state(
+            updated_team_label=_PLAYER_TEAM.get(player_name, ""),
+            updated_player=player_name,
+        )
+        return {
+            "status": "ok",
+            "move": f"cambio → {to_pokemon}",
+            "player": player_obj.to_dict(),
+            "target": defender_obj.to_dict() if defender_obj else None,
+            "resultado_turno": {
+                "atacante": player_obj.team[0].to_dict() if player_obj.team else {},
+                "defensor": defender_obj.team[0].to_dict() if defender_obj and defender_obj.team else None,
+                "daño": 0,
+                "mensajes": [f"{player_name} cambió a {to_pokemon}."],
+                "ko": False,
+                "turno_interrumpido": False,
+                "player_actualizado": player_obj.to_dict(),
+                "target_actualizado": defender_obj.to_dict() if defender_obj else None,
+            },
+        }
+
+    # ══════════════════════════════════════════════════════════════════
+    # Ruta completa: vs IA → turno completo (cambio + acción rival)
+    # ══════════════════════════════════════════════════════════════════
+    attacker_data = player_obj.to_dict()
+    defender_data = defender_obj.to_dict()
+
+    # Acción del jugador: cambio de Pokémon
+    accion_cambio = orc_crear_accion(attacker_data, "cambio", to_pokemon, defender_data)
+
+    # Acción de la IA: pedir decisión al bot correspondiente
+    decision_ia = orc_decidir_accion_ia(defender_data, attacker_data)
+    accion_rival = orc_crear_accion(
+        defender_data, decision_ia["tipo"], decision_ia["valor"], attacker_data
     )
 
-    # 3. Guardar los cambios en el objeto global
-    # (el orquestador devuelve el equipo reordenado; el activo es posición 0)
-    player_obj.set_team(equipo_actualizado)
+    # Ejecutar turno completo (cambio con prioridad → luego acción IA)
+    resultados = orc_ejecutar_turno(accion_cambio, accion_rival)
 
-    # Sincronizar TEAM_STATES y notificar al frontend
+    # Recopilar mensajes y daño (misma lógica que /set/moves)
+    mensajes_turno: List[str] = []
+    daño_total = 0
+    for res in resultados:
+        if "mensajes_combate" in res:
+            mensajes_turno.extend(res["mensajes_combate"])
+        if "mensaje" in res and res["mensaje"]:
+            mensajes_turno.append(res["mensaje"])
+        if "daño" in res:
+            daño_total += res["daño"]
+
+    # ── Auto-cambio IA si su Pokémon se debilitó ──
+    ai_team = defender_data.get("team", [])
+    if ai_team and ai_team[0].get("current_hp", 0) <= 0:
+        for i in range(1, len(ai_team)):
+            if ai_team[i].get("current_hp", 0) > 0:
+                next_poke = ai_team[i].get("name") or ai_team[i].get("nombre")
+                if next_poke:
+                    defender_data["team"] = orc_cambio_pokemon(
+                        player=defender_data, to_pokemon=next_poke
+                    )
+                    mensajes_turno.append(
+                        f"¡El Pokémon de la IA se debilitó! El oponente envió a {next_poke}."
+                    )
+                break
+
+    # ── Verificación de derrota Humano (Sin auto-cambio) ──
+    hu_team = attacker_data.get("team", [])
+    if hu_team and hu_team[0].get("current_hp", 0) <= 0:
+        hu_todos_ko = all(p.get("current_hp", 0) <= 0 for p in hu_team)
+        if hu_todos_ko:
+            mensajes_turno.append("¡Todos tus Pokémon se han debilitado!")
+
+    ia_todos_ko = all(p.get("current_hp", 0) <= 0 for p in defender_data.get("team", []))
+    hu_todos_ko = all(p.get("current_hp", 0) <= 0 for p in attacker_data.get("team", []))
+
+    # ── Persistir cambios en el estado global ──
+    player_obj.set_team(attacker_data["team"])
+    defender_obj.set_team(defender_data["team"])
+
     _update_team_state_for_player(player_name)
+    _update_team_state_for_player(target_name)
+
     await _broadcast_team_state(
         updated_team_label=_PLAYER_TEAM.get(player_name, ""),
         updated_player=player_name,
     )
 
+    # ── Aprendizaje post-batalla: si alguien KO, notificar a la IA evolutiva ──
+    if ia_todos_ko or hu_todos_ko:
+        try:
+            from backend.src.bots.bot3 import learn_from_battle as learn_evo
+        except ImportError:
+            learn_evo = None
+
+        if learn_evo is not None:
+            for nombre_ia, obj_ia in [(player_name, player_obj), (target_name, defender_obj)]:
+                if obj_ia.tipo == "IA" and obj_ia.nivel == "DIFICIL":
+                    propio_total = sum(p.current_hp for p in obj_ia.team)
+                    propio_max = sum(p.stats.get("hp", 1) for p in obj_ia.team)
+                    otro = defender_obj if nombre_ia == player_name else player_obj
+                    rival_total = sum(p.current_hp for p in otro.team)
+                    rival_max = sum(p.stats.get("hp", 1) for p in otro.team)
+                    gano = rival_total == 0 and propio_total > 0
+                    learn_evo(gano, propio_total, rival_total, propio_max, rival_max)
+
+    resultado_orquestador = {
+        "atacante": attacker_data["team"][0],
+        "defensor": defender_data["team"][0],
+        "daño": daño_total,
+        "mensajes": mensajes_turno,
+        "ko": ia_todos_ko or hu_todos_ko,
+        "turno_interrumpido": False,
+        "player_actualizado": attacker_data,
+        "target_actualizado": defender_data,
+    }
+
     return {
         "status": "ok",
+        "move": f"cambio → {to_pokemon}",
         "player": player_obj.to_dict(),
-        "to_pokemon": to_pokemon,
+        "target": defender_obj.to_dict(),
+        "resultado_turno": resultado_orquestador,
     }
 
 
@@ -867,6 +1010,94 @@ async def set_ia_level(payload: Dict[str, Any]) -> Dict[str, Any]:
         "player": player.to_dict(),
     }
 
+@app.post("/set/next_turn_ia", summary="Ejecutar un turno automático de IA vs IA")
+async def next_turn_ia(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Procesa un turno completo donde ambos jugadores son bots de IA."""
+    player_name = payload.get("player")
+    target_name = payload.get("target")
+
+    if not player_name or not target_name:
+        raise HTTPException(status_code=400, detail="Debe indicar player y target")
+
+    player_obj = PLAYERS.get(player_name)
+    target_obj = PLAYERS.get(target_name)
+
+    if not player_obj or not target_obj:
+        raise HTTPException(status_code=404, detail="Jugadores no encontrados")
+
+    attacker_data = player_obj.to_dict()
+    defender_data = target_obj.to_dict()
+
+    # 1. Pedir decisiones a ambas IAs
+    decision_p1 = orc_decidir_accion_ia(attacker_data, defender_data)
+    decision_p2 = orc_decidir_accion_ia(defender_data, attacker_data)
+
+    # 2. Crear las acciones estructuradas
+    accion_p1 = orc_crear_accion(attacker_data, decision_p1["tipo"], decision_p1["valor"], defender_data)
+    accion_p2 = orc_crear_accion(defender_data, decision_p2["tipo"], decision_p2["valor"], attacker_data)
+
+    # 3. Ejecutar el turno (el orquestador resuelve prioridades y daños)
+    resultados = orc_ejecutar_turno(accion_p1, accion_p2)
+
+    mensajes_turno = []
+    daño_total = 0
+    for res in resultados:
+        if "mensajes_combate" in res:
+            mensajes_turno.extend(res["mensajes_combate"])
+        if "mensaje" in res and res["mensaje"]:
+            mensajes_turno.append(res["mensaje"])
+        if "daño" in res:
+            daño_total += res["daño"]
+
+    # 4. Auto-cambio si la IA 1 muere
+    p1_team = attacker_data.get("team", [])
+    if p1_team and p1_team[0].get("current_hp", 0) <= 0:
+        for i in range(1, len(p1_team)):
+            if p1_team[i].get("current_hp", 0) > 0:
+                next_poke = p1_team[i].get("name") or p1_team[i].get("nombre")
+                if next_poke:
+                    attacker_data["team"] = orc_cambio_pokemon(player=attacker_data, to_pokemon=next_poke)
+                    mensajes_turno.append(f"¡El Pokémon de {player_name} se debilitó! Envió a {next_poke}.")
+                break
+
+    # 5. Auto-cambio si la IA 2 muere
+    p2_team = defender_data.get("team", [])
+    if p2_team and p2_team[0].get("current_hp", 0) <= 0:
+        for i in range(1, len(p2_team)):
+            if p2_team[i].get("current_hp", 0) > 0:
+                next_poke = p2_team[i].get("name") or p2_team[i].get("nombre")
+                if next_poke:
+                    defender_data["team"] = orc_cambio_pokemon(player=defender_data, to_pokemon=next_poke)
+                    mensajes_turno.append(f"¡El Pokémon de {target_name} se debilitó! Envió a {next_poke}.")
+                break
+
+    p1_todos_ko = all(p.get("current_hp", 0) <= 0 for p in attacker_data.get("team", []))
+    p2_todos_ko = all(p.get("current_hp", 0) <= 0 for p in defender_data.get("team", []))
+
+    # 6. Guardar estado y notificar por WebSocket
+    player_obj.set_team(attacker_data["team"])
+    target_obj.set_team(defender_data["team"])
+
+    _update_team_state_for_player(player_name)
+    _update_team_state_for_player(target_name)
+
+    await _broadcast_team_state(updated_player=player_name)
+
+    resultado_orquestador = {
+        "atacante": attacker_data["team"][0] if attacker_data["team"] else {},
+        "defensor": defender_data["team"][0] if defender_data["team"] else {},
+        "daño": daño_total,
+        "mensajes": mensajes_turno,
+        "ko": p1_todos_ko or p2_todos_ko,
+        "turno_interrumpido": False,
+        "player_actualizado": attacker_data,
+        "target_actualizado": defender_data
+    }
+
+    return {
+        "status": "ok",
+        "resultado_turno": resultado_orquestador
+    }
 
 @app.websocket("/ws/teams")
 async def websocket_teams(websocket: WebSocket) -> None:

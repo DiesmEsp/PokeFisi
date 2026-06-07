@@ -36,9 +36,9 @@ try:
     from backend.src.movimiento import Movimiento
     from backend.src.player import Player
     # Importar el módulo ejecutar_movimiento mediante importlib para asegurar
-    # que obtenemos el módulo (no la función reexportada).
+    # que obtenemos el módulo (no la función reexportada) y registrar movimientos
+    # en su DB local para que la simulación interna de los bots funcione.
     emod = importlib.import_module('backend.src.orquestador.ejecutar_movimiento')
-    from backend.src.bots.utils import sync_player_from_dict, player_shallow_view
 except Exception as e:
     raise SystemExit(f"Error importando modelos del proyecto: {e}\n{traceback.format_exc()}")
 
@@ -155,11 +155,15 @@ def import_bot_module(mod_name: str):
 
 def run_bot_tests(bot_module, player_ai: Player, player_h: Player):
     print("\n--- Ejecutando pruebas para:", getattr(bot_module, "__name__", str(bot_module)))
+    # Los bots ahora reciben dicts en vez de objetos Player
+    p1_dict = player_ai.to_dict()
+    p2_dict = player_h.to_dict()
+
     try:
         # generar_arbol
         if hasattr(bot_module, "generar_arbol"):
             print("generar_arbol ->")
-            root = bot_module.generar_arbol(player_ai, player_h)
+            root = bot_module.generar_arbol(p1_dict, p2_dict)
             pprint(root)
         else:
             print("generar_arbol no está disponible en este bot")
@@ -167,90 +171,63 @@ def run_bot_tests(bot_module, player_ai: Player, player_h: Player):
         # acciones posibles
         if hasattr(bot_module, "_acciones_posibles"):
             print("\nAcciones posibles (IA):")
-            pprint(bot_module._acciones_posibles(player_ai))
+            pprint(bot_module._acciones_posibles(p1_dict))
             print("Acciones posibles (Oponente):")
-            pprint(bot_module._acciones_posibles(player_h))
+            pprint(bot_module._acciones_posibles(p2_dict))
 
         # ejecutar_IA_heuristica
         res = None
         if hasattr(bot_module, "ejecutar_IA_heuristica"):
             print("\nEjecutar IA heurística ->")
-            res = bot_module.ejecutar_IA_heuristica(player_ai, player_h)
+            res = bot_module.ejecutar_IA_heuristica(p1_dict, p2_dict)
             pprint(res)
         else:
             print("ejecutar_IA_heuristica no está disponible en este bot")
 
         # Simular un par de acciones si la función está expuesta
         action = None
-        if isinstance(res, dict):
-            action = res.get("action")
+        if isinstance(res, dict) and res.get("tipo"):
+            action = res
         if not action and hasattr(bot_module, "_acciones_posibles"):
-            acts = bot_module._acciones_posibles(player_ai)
+            acts = bot_module._acciones_posibles(p1_dict)
             if acts:
                 action = acts[0]
 
         op_actions = []
         if hasattr(bot_module, "_acciones_posibles"):
-            op_actions = bot_module._acciones_posibles(player_h)
+            op_actions = bot_module._acciones_posibles(p2_dict)
 
-        op_action = op_actions[0] if op_actions else {"tipo": "ataque", "move": ""}
+        op_action = op_actions[0] if op_actions else {"tipo": "ataque", "valor": ""}
 
-        # Preferimos ejecutar una acción real usando la vista superficial y
-        # luego sincronizar los cambios al objeto Player real para que las
-        # mutaciones (por ejemplo pérdida de HP) persistan.
+        # ejecutar_IA_Aleatoria — ahora solo retorna la decisión, no ejecuta
         if hasattr(bot_module, 'ejecutar_IA_Aleatoria'):
             try:
-                # Ejecutar la IA aleatoria (debe devolver player1, player2 vistas y move)
-                decision = bot_module.ejecutar_IA_Aleatoria(player_ai, player_h)
+                decision = bot_module.ejecutar_IA_Aleatoria(p1_dict, p2_dict)
+                print("\nDecisión IA Aleatoria ->")
                 pprint(decision)
 
-                p1d = decision.get('player1') or player_shallow_view(player_ai)
-                p2d = decision.get('player2') or player_shallow_view(player_h)
-                move = decision.get('move') or {}
-
-                # Extraer nombre del movimiento de forma robusta
-                if isinstance(move, dict):
-                    move_name = move.get('nombre') or move.get('name') or ''
-                else:
-                    move_name = str(move)
-
+                move_name = decision.get("valor") if decision.get("tipo") == "ataque" else None
                 if move_name:
-                    print(f"Ejecutando movimiento elegido: {move_name}")
-                    try:
-                        res_move = emod.ejecutar_movimiento(player=p1d, move=move_name, target=p2d)
-                        print("Resultado ejecutar_movimiento:")
-                        pprint(res_move)
-                    except Exception as e:
-                        print("Error ejecutando movimiento:", e)
-
-                    # Sincronizar los cambios hechos sobre las vistas al objeto Player
-                    try:
-                        sync_player_from_dict(player_ai, p1d)
-                        sync_player_from_dict(player_h, p2d)
-                    except Exception:
-                        print("Advertencia: sync_player_from_dict falló", traceback.format_exc())
-
-                    print("Estado Player AI después de ejecutar y sync:")
-                    pprint(player_ai.to_dict())
-                    print("Estado Player Humano después de ejecutar y sync:")
-                    pprint(player_h.to_dict())
+                    print(f"Movimiento elegido: {move_name}")
                 else:
-                    print("Movimiento no identificado, no se ejecutará.")
+                    print("Decisión no es un ataque o no tiene valor.")
             except Exception:
                 print("Error al ejecutar IA aleatoria:\n", traceback.format_exc())
 
-        elif action and hasattr(bot_module, "_simular_par_acciones"):
+        if hasattr(bot_module, "_simular_par_acciones") and action:
             print("\nSimulando par de acciones:")
-            p1d = player_ai
-            p2d = player_h
-            new_p1, new_p2, term = bot_module._simular_par_acciones(p1d, action, p2d, op_action)
+            new_p1, new_p2, term = bot_module._simular_par_acciones(
+                p1_dict, action, p2_dict, op_action
+            )
             print("Terminal?", term)
             print("Player AI después del turno:")
             pprint(new_p1)
             print("Player Oponente después del turno:")
             pprint(new_p2)
-        else:
-            print("No hay acción para simular o _simular_par_acciones no está disponible.")
+        elif action and not hasattr(bot_module, "_simular_par_acciones"):
+            print("_simular_par_acciones no está disponible en este bot.")
+        elif not action:
+            print("No hay acción para simular.")
 
     except Exception:
         print("Error durante la ejecución de pruebas:\n", traceback.format_exc())
