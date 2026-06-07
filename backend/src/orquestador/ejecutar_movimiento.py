@@ -82,21 +82,13 @@ def ejecutar_movimiento(
                         mensajes_turno.append(f"¡El Pokémon de la IA se debilitó! El oponente envió a {next_poke}.")
                     break
 
-        # --- Auto-cambio Humano ---
+        # --- Verificación de derrota Humano (Sin auto-cambio) ---
         hu_team = player.get("team", [])
         if hu_team and hu_team[0].get("current_hp", 0) <= 0:
-            next_hu = None
-            for i in range(1, len(hu_team)):
-                if hu_team[i].get("current_hp", 0) > 0:
-                    next_hu = hu_team[i].get("name") or hu_team[i].get("nombre")
-                    break
-            if next_hu:
-                from src.orquestador.cambio_pokemon import cambio_pokemon
-                player["team"] = cambio_pokemon(player=player, to_pokemon=next_hu)
-                mensajes_turno.append(f"¡Tu Pokémon se debilitó! ¡Adelante, {next_hu}!")
-            else:
+            hu_todos_ko = all(p.get("current_hp", 0) <= 0 for p in hu_team)
+            if hu_todos_ko:
                 mensajes_turno.append("¡Todos tus Pokémon se han debilitado!")
-
+                
         ia_todos_ko = all(p.get("current_hp", 0) <= 0 for p in target.get("team", []))
         hu_todos_ko = all(p.get("current_hp", 0) <= 0 for p in player.get("team", []))
 

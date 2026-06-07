@@ -1,4 +1,4 @@
-"""API REST y WebSocket para PokeFisi.
+﻿"""API REST y WebSocket para PokeFisi.
 
 Este archivo es el **punto de entrada del backend** y el núcleo de la
 comunicación entre frontend, orquestador y WebSockets.
@@ -820,20 +820,11 @@ async def set_changes(payload: Dict[str, Any]) -> Dict[str, Any]:
                     )
                 break
 
-    # ── Auto-cambio Humano si su Pokémon se debilitó ──
+    # ── Verificación de derrota Humano (Sin auto-cambio) ──
     hu_team = attacker_data.get("team", [])
     if hu_team and hu_team[0].get("current_hp", 0) <= 0:
-        next_hu = None
-        for i in range(1, len(hu_team)):
-            if hu_team[i].get("current_hp", 0) > 0:
-                next_hu = hu_team[i].get("name") or hu_team[i].get("nombre")
-                break
-        if next_hu:
-            attacker_data["team"] = orc_cambio_pokemon(
-                player=attacker_data, to_pokemon=next_hu
-            )
-            mensajes_turno.append(f"¡Tu Pokémon se debilitó! ¡Adelante, {next_hu}!")
-        else:
+        hu_todos_ko = all(p.get("current_hp", 0) <= 0 for p in hu_team)
+        if hu_todos_ko:
             mensajes_turno.append("¡Todos tus Pokémon se han debilitado!")
 
     ia_todos_ko = all(p.get("current_hp", 0) <= 0 for p in defender_data.get("team", []))
@@ -1019,6 +1010,94 @@ async def set_ia_level(payload: Dict[str, Any]) -> Dict[str, Any]:
         "player": player.to_dict(),
     }
 
+@app.post("/set/next_turn_ia", summary="Ejecutar un turno automático de IA vs IA")
+async def next_turn_ia(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Procesa un turno completo donde ambos jugadores son bots de IA."""
+    player_name = payload.get("player")
+    target_name = payload.get("target")
+
+    if not player_name or not target_name:
+        raise HTTPException(status_code=400, detail="Debe indicar player y target")
+
+    player_obj = PLAYERS.get(player_name)
+    target_obj = PLAYERS.get(target_name)
+
+    if not player_obj or not target_obj:
+        raise HTTPException(status_code=404, detail="Jugadores no encontrados")
+
+    attacker_data = player_obj.to_dict()
+    defender_data = target_obj.to_dict()
+
+    # 1. Pedir decisiones a ambas IAs
+    decision_p1 = orc_decidir_accion_ia(attacker_data, defender_data)
+    decision_p2 = orc_decidir_accion_ia(defender_data, attacker_data)
+
+    # 2. Crear las acciones estructuradas
+    accion_p1 = orc_crear_accion(attacker_data, decision_p1["tipo"], decision_p1["valor"], defender_data)
+    accion_p2 = orc_crear_accion(defender_data, decision_p2["tipo"], decision_p2["valor"], attacker_data)
+
+    # 3. Ejecutar el turno (el orquestador resuelve prioridades y daños)
+    resultados = orc_ejecutar_turno(accion_p1, accion_p2)
+
+    mensajes_turno = []
+    daño_total = 0
+    for res in resultados:
+        if "mensajes_combate" in res:
+            mensajes_turno.extend(res["mensajes_combate"])
+        if "mensaje" in res and res["mensaje"]:
+            mensajes_turno.append(res["mensaje"])
+        if "daño" in res:
+            daño_total += res["daño"]
+
+    # 4. Auto-cambio si la IA 1 muere
+    p1_team = attacker_data.get("team", [])
+    if p1_team and p1_team[0].get("current_hp", 0) <= 0:
+        for i in range(1, len(p1_team)):
+            if p1_team[i].get("current_hp", 0) > 0:
+                next_poke = p1_team[i].get("name") or p1_team[i].get("nombre")
+                if next_poke:
+                    attacker_data["team"] = orc_cambio_pokemon(player=attacker_data, to_pokemon=next_poke)
+                    mensajes_turno.append(f"¡El Pokémon de {player_name} se debilitó! Envió a {next_poke}.")
+                break
+
+    # 5. Auto-cambio si la IA 2 muere
+    p2_team = defender_data.get("team", [])
+    if p2_team and p2_team[0].get("current_hp", 0) <= 0:
+        for i in range(1, len(p2_team)):
+            if p2_team[i].get("current_hp", 0) > 0:
+                next_poke = p2_team[i].get("name") or p2_team[i].get("nombre")
+                if next_poke:
+                    defender_data["team"] = orc_cambio_pokemon(player=defender_data, to_pokemon=next_poke)
+                    mensajes_turno.append(f"¡El Pokémon de {target_name} se debilitó! Envió a {next_poke}.")
+                break
+
+    p1_todos_ko = all(p.get("current_hp", 0) <= 0 for p in attacker_data.get("team", []))
+    p2_todos_ko = all(p.get("current_hp", 0) <= 0 for p in defender_data.get("team", []))
+
+    # 6. Guardar estado y notificar por WebSocket
+    player_obj.set_team(attacker_data["team"])
+    target_obj.set_team(defender_data["team"])
+
+    _update_team_state_for_player(player_name)
+    _update_team_state_for_player(target_name)
+
+    await _broadcast_team_state(updated_player=player_name)
+
+    resultado_orquestador = {
+        "atacante": attacker_data["team"][0] if attacker_data["team"] else {},
+        "defensor": defender_data["team"][0] if defender_data["team"] else {},
+        "daño": daño_total,
+        "mensajes": mensajes_turno,
+        "ko": p1_todos_ko or p2_todos_ko,
+        "turno_interrumpido": False,
+        "player_actualizado": attacker_data,
+        "target_actualizado": defender_data
+    }
+
+    return {
+        "status": "ok",
+        "resultado_turno": resultado_orquestador
+    }
 
 @app.websocket("/ws/teams")
 async def websocket_teams(websocket: WebSocket) -> None:
