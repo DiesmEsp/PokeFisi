@@ -782,6 +782,42 @@ async def set_changes(payload: Dict[str, Any]) -> Dict[str, Any]:
     attacker_data = player_obj.to_dict()
     defender_data = defender_obj.to_dict()
 
+    # Si el jugador ya está debilitado, el cambio es forzado y no gasta un turno.
+    # En ese caso no debemos permitir que la IA ataque al Pokémon que entra.
+    if attacker_data["team"][0].get("current_hp", 0) <= 0:
+        equipo_actualizado = orc_cambio_pokemon(
+            player=attacker_data,
+            from_pokemon=data.get("from_pokemon"),
+            to_pokemon=to_pokemon,
+            payload=data,
+        )
+        player_obj.set_team(equipo_actualizado)
+        _update_team_state_for_player(player_name)
+        await _broadcast_team_state(
+            updated_team_label=_PLAYER_TEAM.get(player_name, ""),
+            updated_player=player_name,
+        )
+
+        return {
+            "status": "ok",
+            "move": f"cambio obligatorio → {to_pokemon}",
+            "player": player_obj.to_dict(),
+            "target": defender_obj.to_dict(),
+            "resultado_turno": {
+                "atacante": player_obj.team[0].to_dict() if player_obj.team else {},
+                "defensor": defender_obj.team[0].to_dict() if defender_obj and defender_obj.team else None,
+                "daño": 0,
+                "mensajes": [
+                    f"Cambio obligatorio: {player_name} envió a {to_pokemon}.",
+                    "La IA no puede atacar al nuevo Pokémon inmediatamente.",
+                ],
+                "ko": False,
+                "turno_interrumpido": False,
+                "player_actualizado": player_obj.to_dict(),
+                "target_actualizado": defender_obj.to_dict() if defender_obj else None,
+            },
+        }
+
     # Acción del jugador: cambio de Pokémon
     accion_cambio = orc_crear_accion(attacker_data, "cambio", to_pokemon, defender_data)
 
