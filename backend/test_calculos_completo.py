@@ -228,6 +228,23 @@ def main():
         
         print(f"       └─> Mensaje: {msg}")
         print(f"       └─> Attack: {ataque_original} -> {ataque_nuevo}")
+
+    # ─────────────────────────────────────────────────────────────────────
+    # TEST 7B: DESCANSO RECUPERA 30% DE HP
+    # ─────────────────────────────────────────────────────────────────────
+    mov_descanso = next((m for m in movimientos if m.id == 14), None)
+    if mov_descanso:
+        p1.current_hp = max(1, p1.stats.get("hp", 0) - 50)
+        hp_antes = p1.current_hp
+        hp_esperado = min(p1.stats.get("hp", 0), hp_antes + max(1, int(p1.stats.get("hp", 0) * 0.3)))
+        random.seed(0)
+        metadata = {}
+        total_tests += 1
+        daño, msg = ejecutar_ataque(p1, mov_descanso, p2, metadata=metadata)
+        if assert_equal(p1.current_hp, hp_esperado, "Descanso recupera 30% del HP máximo"):
+            passed_tests += 1
+        print(f"       └─> Mensaje: {msg}")
+        print(f"       └─> HP: {hp_antes} -> {p1.current_hp}")
     
     # ─────────────────────────────────────────────────────────────────────
     # TEST 8: EFECTOS SECUNDARIOS (LLAMARADA QUEMADURA)
