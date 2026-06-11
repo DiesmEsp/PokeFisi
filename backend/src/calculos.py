@@ -38,7 +38,7 @@ ESTADOS_PERMITIDOS = ["quemado", "envenenado"]
 MOVIMIENTOS_BUFF = {
     2: {"tipo": "buff", "stat": "attack", "multiplicador": 1.5, "nombre": "Danza Espada"},
     12: {"tipo": "buff", "stat": "defense", "multiplicador": 1.5, "nombre": "Fortaleza"},
-    14: {"tipo": "descanso", "stat": "hp", "multiplicador": 1.0, "nombre": "Descanso"},
+    14: {"tipo": "descanso", "stat": "hp", "multiplicador": 0.3, "nombre": "Descanso"},
 }
 
 # ═══════════════════════════════════════════════════════════════════════════

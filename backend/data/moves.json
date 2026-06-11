@@ -138,7 +138,7 @@
     {
       "id": 16,
       "nombre": "Avalancha",
-      "tipo": "Hielo",
+      "tipo": "Roca",
       "potencia": 60,
       "precision": 100,
       "categoria": "Roca",
