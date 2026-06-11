@@ -1,14 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { pokemonData, getCryUrl } from '../data/DataPokemon';
 import './ArenaBatalla.css';
 
-function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
+function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
   const [mostrandoIntro, setMostrandoIntro] = useState(true);
   
-  // --- ESTADOS DEL SERVIDOR (Lo que dice el Backend) ---
+  // --- ESTADOS DEL SERVIDOR ---
   const [estadoServidor, setEstadoServidor] = useState(null);
   
-  // --- ESTADOS VISUALES (Lo que ve el Jugador - LA MAGIA DEL FRONTEND) ---
+  // --- ESTADOS VISUALES ---
   const [miPokemonVisual, setMiPokemonVisual] = useState(null);
   const [enemigoVisual, setEnemigoVisual] = useState(null);
 
@@ -32,7 +32,65 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
   const [colaMensajes, setColaMensajes] = useState([]);
   const [procesandoCola, setProcesandoCola] = useState(false);
 
+  // --- SISTEMA DE AUDIO (BGM) ---
+  const bgmRef = useRef(null);
+  const [musicaActiva, setMusicaActiva] = useState(true);
+
   const entrenador = nombreJugador ? nombreJugador : "Player";
+
+  // --- 0. INICIALIZADOR DE MÚSICA  ---
+  useEffect(() => {
+    let audio = audioInicial;
+    
+    if (!audio) {
+      audio = new Audio('/pokemon-batalla-sound.mp3');
+      audio.volume = 0.2;
+      audio.play().catch(e => console.log("Audio bloqueado en Arena:", e));
+    } else {
+      audio.volume = 0.2; 
+    }
+    
+    bgmRef.current = audio;
+    setMusicaActiva(true); 
+
+    const manejarBucle = () => {
+      audio.currentTime = 3.3; 
+      audio.play().catch(e => console.log("Bucle bloqueado:", e));
+    };
+    audio.addEventListener('ended', manejarBucle);
+
+    return () => {
+      audio.removeEventListener('ended', manejarBucle);
+      
+    };
+  }, [audioInicial]);
+
+  // Manejador de Play/Pause manual y de Fin de Batalla
+  useEffect(() => {
+    if (bgmRef.current) {
+      if (musicaActiva && !resultadoBatalla) {
+        // Solo intentamos darle play si está realmente pausado
+        if (bgmRef.current.paused) {
+          bgmRef.current.play().catch(() => setMusicaActiva(false));
+        }
+      } else {
+        bgmRef.current.pause();
+      }
+    }
+  }, [musicaActiva, resultadoBatalla]);
+
+  // Manejador de Sonidos de Fin de Partida
+  useEffect(() => {
+    if (resultadoBatalla === 'victoria') {
+      const vic = new Audio('/pokemon-victoria.mp3');
+      vic.volume = 0.4;
+      vic.play().catch(e => console.log(e));
+    } else if (resultadoBatalla === 'derrota') {
+      const def = new Audio('/pokemon-defeat.mp3');
+      def.volume = 0.4;
+      def.play().catch(e => console.log(e));
+    }
+  }, [resultadoBatalla]);
 
   // --- 1. CONEXIÓN AL BACKEND ---
   useEffect(() => {
@@ -54,7 +112,6 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
     return () => ws.close();
   }, []);
 
-  // Arrays puros del servidor
   const equipoJugadorAPI = estadoServidor?.teams?.equipo_1 || [];
   const equipoEnemigoAPI = estadoServidor?.teams?.equipo_2 || [];
 
@@ -65,22 +122,16 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
   // --- 2. SINCRONIZADOR VISUAL INDEPENDIENTE ---
   useEffect(() => {
     if (equipoJugadorAPI.length > 0 && equipoEnemigoAPI.length > 0) {
-      // Inicializar si están vacíos
       if (!miPokemonVisual) setMiPokemonVisual(equipoJugadorAPI[0]);
       else {
-        // Actualizamos SOLO el HP y los estados, pero mantenemos la identidad visual
         const actualMio = equipoJugadorAPI.find(p => p.name === miPokemonVisual.name);
-        if (actualMio) {
-          setMiPokemonVisual(prev => ({...prev, current_hp: actualMio.current_hp, state: actualMio.state, estado: actualMio.estado, status: actualMio.status}));
-        }
+        if (actualMio) setMiPokemonVisual(prev => ({...prev, current_hp: actualMio.current_hp, state: actualMio.state, estado: actualMio.estado, status: actualMio.status}));
       }
 
       if (!enemigoVisual) setEnemigoVisual(equipoEnemigoAPI[0]);
       else {
         const actualRival = equipoEnemigoAPI.find(p => p.name === enemigoVisual.name);
-        if (actualRival) {
-          setEnemigoVisual(prev => ({...prev, current_hp: actualRival.current_hp, state: actualRival.state, estado: actualRival.estado, status: actualRival.status}));
-        }
+        if (actualRival) setEnemigoVisual(prev => ({...prev, current_hp: actualRival.current_hp, state: actualRival.state, estado: actualRival.estado, status: actualRival.status}));
       }
     }
   }, [estadoServidor]); // eslint-disable-line
@@ -92,7 +143,7 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
 
   const reproducirGrito = (idUrl, ralentizar = false) => {
     const audio = new Audio(getCryUrl(idUrl));
-    audio.volume = 0.15; 
+    audio.volume = 0.2; 
     if (ralentizar) audio.playbackRate = 0.65; 
     audio.play().catch(e => console.log("Audio bloqueado:", e));
   };
@@ -119,7 +170,6 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
 
       const tLower = textoActual.toLowerCase();
 
-      // A) Detección de Ataque
       if (tLower.includes("usó ")) {
         if (tLower.includes(miPokemonVisual.name.toLowerCase())) {
           setAnimandoAtaqueJugador(true);
@@ -130,7 +180,6 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
         }
       }
 
-      // B) Detección de Muerte (El Pokémon sigue en pantalla, su HP ya es 0)
       if (tLower.includes("debilitado") || tLower.includes("fainted")) {
         if (tLower.includes(miPokemonVisual.name.toLowerCase())) {
           reproducirGrito(getIdByName(miPokemonVisual.name), true);
@@ -139,7 +188,6 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
         }
       }
 
-      // C) Detección de Cambio/Entrada
       if (tLower.includes("cambió a") || tLower.includes("envía a") || tLower.includes("envió a") || tLower.includes("adelante,")) {
         const todosLosPokes = [...equipoJugadorAPI, ...equipoEnemigoAPI];
         const nuevoPoke = todosLosPokes.find(p => tLower.includes(p.name.toLowerCase()));
@@ -150,7 +198,6 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
           else setAnimandoRetiradaEnemigo(true);
 
           setTimeout(() => {
-            // ¡JUSTO AQUÍ CAMBIAMOS EL SPRITE Y REPRODUCIMOS EL GRITO!
             if (esMio) {
               setMiPokemonVisual(nuevoPoke);
               setAnimandoRetiradaJugador(false);
@@ -163,12 +210,10 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
         }
       }
 
-      // Avanzar al siguiente mensaje
       setTimeout(() => {
         setColaMensajes(prev => {
           if (prev.length === 1) {
             setBloqueado(false); 
-            // Sincronización de seguridad al terminar todos los textos
             setMiPokemonVisual(equipoJugadorAPI[0]);
             setEnemigoVisual(equipoEnemigoAPI[0]);
           }
@@ -310,7 +355,6 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
     );
   };
 
-  // Pantalla de carga mientras se sincroniza el estado visual inicial
   if (!estadoServidor || !miPokemonVisual || !enemigoVisual) {
     return <div style={{ color: 'white', textAlign: 'center', marginTop: '20vh', fontFamily: "'Press Start 2P', cursive" }}>Sincronizando con el estadio...</div>;
   }
@@ -336,9 +380,23 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador }) {
         </div>
       )}
 
-      <button style={{ position: 'absolute', top: '10px', left: '10px', zIndex: 100, fontFamily: "'Press Start 2P', cursive", fontSize: '0.6rem', padding: '10px', backgroundColor: '#1e293b', color: '#fbbf24', border: '2px solid #fbbf24', borderRadius: '5px', cursor: 'pointer' }} onClick={() => setMostrarLogs(!mostrarLogs)}>
-        {mostrarLogs ? 'Ocultar Logs' : 'Ver Historial'}
-      </button>
+      {/* BOTONES SUPERIORES (Música y Logs) */}
+      <div style={{ position: 'absolute', top: '10px', left: '10px', zIndex: 100, display: 'flex', gap: '10px' }}>
+        <button 
+          style={{ fontFamily: "'Press Start 2P', cursive", fontSize: '0.6rem', padding: '10px', backgroundColor: '#1e293b', color: '#fbbf24', border: '2px solid #fbbf24', borderRadius: '5px', cursor: 'pointer' }} 
+          onClick={() => setMostrarLogs(!mostrarLogs)}
+        >
+          {mostrarLogs ? 'Ocultar Logs' : 'Historial'}
+        </button>
+        
+        <button 
+          style={{ fontFamily: "'Press Start 2P', cursive", fontSize: '0.8rem', padding: '10px', backgroundColor: '#1e293b', color: '#38bdf8', border: '2px solid #38bdf8', borderRadius: '5px', cursor: 'pointer' }} 
+          onClick={() => setMusicaActiva(!musicaActiva)}
+          title="Activar/Desactivar Música"
+        >
+          {musicaActiva ? '🔊' : '🔇'}
+        </button>
+      </div>
 
       {mostrarLogs && (
         <div style={{ position: 'absolute', top: '50px', left: '10px', zIndex: 100, backgroundColor: 'rgba(15, 23, 42, 0.9)', color: 'white', padding: '15px', borderRadius: '8px', border: '2px solid #38bdf8', width: '300px', height: '400px', overflowY: 'auto', fontFamily: "'Press Start 2P', cursive", fontSize: '0.55rem', lineHeight: '1.5' }}>

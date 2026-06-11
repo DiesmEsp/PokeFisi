@@ -16,7 +16,7 @@ function App() {
   
   // Nuevo estado para mostrar que el backend está pensando
   const [cargandoBatalla, setCargandoBatalla] = useState(false);
-
+  const [audioBatalla, setAudioBatalla] = useState(null);
   const manejarSeleccionModo = (modoSeleccionado) => {
     setModoJuego(modoSeleccionado);
     if (modoSeleccionado === 'ia_vs_ia') {
@@ -28,8 +28,11 @@ function App() {
 
   // --- ¡AQUÍ ESTÁ LA MAGIA DE LA FASE 2! ---
   const iniciarBatallaBackend = async (equipoJugador = [], configIAvsIA = null) => {
+    const audio = new Audio('/pokemon-batalla-sound.mp3');
+    audio.volume = 0.2;
+    audio.play().catch(e => console.log("Autoplay retenido temporalmente:", e));
+    setAudioBatalla(audio);
     setCargandoBatalla(true); // Mostramos pantalla de carga
-
     try {
       const urlVector = 'http://127.0.0.1:8000/set/vector_pokemon';
       const urlTipo = 'http://127.0.0.1:8000/set/combat_tipe';
@@ -181,6 +184,7 @@ function App() {
           equipo={equipoElegido} 
           modoJuego={modoJuego} 
           nombreJugador={nombreJugador} 
+          audioInicial={audioBatalla}
         />
       )}
     </div>
