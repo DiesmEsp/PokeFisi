@@ -10,6 +10,8 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from src.pokemon import Pokemon
 from src.movimiento import Movimiento
+import random
+
 from src.calculos import (
     ejecutar_ataque,
     aplicar_daño_estado,
@@ -103,10 +105,10 @@ def main():
     if assert_equal(mult, 0.0, "Eléctrico vs Tierra (inmune: 0.0)"):
         passed_tests += 1
     
-    # Doble tipo: Agua/Acero vs Fuego (1.0 * 2.0 = 2.0)
+    # Doble tipo: Agua/Acero vs Fuego (0.5 * 2.0 = 1.0)
     total_tests += 1
     mult = obtener_multiplicador_tipo("fuego", ["agua", "acero"])
-    if assert_equal(mult, 2.0, "Fuego vs Agua/Acero (2.0 * 1.0 = 2.0)"):
+    if assert_equal(mult, 1.0, "Fuego vs Agua/Acero (0.5 * 2.0 = 1.0)"):
         passed_tests += 1
     
     # ─────────────────────────────────────────────────────────────────────
@@ -213,8 +215,8 @@ def main():
     p1.state = None
     ataque_original = p1.stats.get("attack", 0)
     
-    # Buscar Danza Espada (id=4)
-    mov_buff = next((m for m in movimientos if m.id == 4), None)
+    # Buscar Danza Espada (id=2)
+    mov_buff = next((m for m in movimientos if m.id == 2), None)
     if mov_buff:
         metadata = {}
         total_tests += 1
@@ -271,6 +273,32 @@ def main():
         if assert_in_range(fallos, 0, 10, f"Fallos detectados: {fallos}/10"):
             passed_tests += 1
     
+    # ─────────────────────────────────────────────────────────────────────
+    # TEST 9B: PRECISIÓN EN ESTADO Y BUFF
+    # ─────────────────────────────────────────────────────────────────────
+    print("\n[TEST 9B: PRECISIÓN EN ESTADO Y BUFF]")
+    
+    p1.reset_hp()
+    p2.reset_hp()
+    p1.state = None
+    p2.state = None
+    mov_toxico = Movimiento(1, "Tóxico", "veneno", 0, 30, "estado")
+    mov_buff = Movimiento(2, "Danza Espada", "normal", 0, 30, "buff")
+
+    random.seed(0)
+    dano, msg = ejecutar_ataque(p1, mov_toxico, p2)
+    total_tests += 1
+    if assert_equal("falló" in msg.lower(), True, "Tóxico con baja precisión puede fallar"):
+        passed_tests += 1
+    print(f"       └─> Mensaje: {msg}")
+
+    random.seed(0)
+    dano, msg = ejecutar_ataque(p1, mov_buff, p2)
+    total_tests += 1
+    if assert_equal("falló" in msg.lower(), True, "Buff con baja precisión puede fallar"):
+        passed_tests += 1
+    print(f"       └─> Mensaje: {msg}")
+
     # ─────────────────────────────────────────────────────────────────────
     # TEST 10: PENALIZACIÓN POR QUEMADURA (ATAQUE FÍSICO)
     # ─────────────────────────────────────────────────────────────────────

@@ -15,7 +15,7 @@
       "tipo": "Normal",
       "potencia": 0,
       "precision": 100,
-      "categoria": "estado",
+      "categoria": "buff",
       "efecto": "sube ataque"
     },
     {
@@ -48,7 +48,7 @@
     {
       "id": 6,
       "nombre": "Movimiento Sísmico",
-      "tipo": "Tierra",
+      "tipo": "Lucha",
       "potencia": 100,
       "precision": 100,
       "categoria": "fisico",
@@ -101,11 +101,11 @@
     },
     {
       "id": 12,
-      "nombre": "Doble Equipo",
+      "nombre": "Fortaleza",
       "tipo": "Normal",
       "potencia": 0,
       "precision": 100,
-      "categoria": "estado",
+      "categoria": "buff",
       "efecto": "sube evasión"
     },
     {
@@ -123,8 +123,8 @@
       "tipo": "Psíquico",
       "potencia": 0,
       "precision": 100,
-      "categoria": "estado",
-      "efecto": "restaura HP y duerme"
+      "categoria": "buff",
+      "efecto": "restaura HP"
     },
     {
       "id": 15,
@@ -141,7 +141,7 @@
       "tipo": "Hielo",
       "potencia": 60,
       "precision": 100,
-      "categoria": "fisico",
+      "categoria": "Roca",
       "efecto": "puede causar retroceso"
     },
     {
@@ -156,7 +156,7 @@
     {
       "id": 18,
       "nombre": "Tornado",
-      "tipo": "Dragón",
+      "tipo": "Volador",
       "potencia": 40,
       "precision": 100,
       "categoria": "especial",

@@ -86,7 +86,7 @@ print("""
 │                                                                            │
 │  💪 MOVIMIENTOS DE BUFFEO                                                 │
 │     • Danza Espada: attack ×1.5 ✓                                       │
-│     • Doble Equipo: defense ×1.5 ✓                                      │
+│     • Fortaleza: defense ×1.5 ✓                                      │
 │     • Agilidad: speed ×1.5 ✓                                            │
 │     • Sistema extensible ✓                                              │
 │                                                                            │

@@ -36,11 +36,9 @@ ESTADOS_PERMITIDOS = ["quemado", "envenenado"]
 
 # Catálogo de movimientos de buffeo/debuffeo soportados
 MOVIMIENTOS_BUFF = {
-    4: {"tipo": "buff", "stat": "attack", "multiplicador": 1.5, "nombre": "Danza Espada"},
-    5: {"tipo": "buff", "stat": "defense", "multiplicador": 1.5, "nombre": "Doble Equipo"},
-    6: {"tipo": "buff", "stat": "speed", "multiplicador": 1.5, "nombre": "Agilidad"},
-    7: {"tipo": "debuff", "stat": "defense", "multiplicador": 0.66, "nombre": "Defensa Baja"},
-    8: {"tipo": "descanso", "stat": "hp", "multiplicador": 1.0, "nombre": "Descanso"},
+    2: {"tipo": "buff", "stat": "attack", "multiplicador": 1.5, "nombre": "Danza Espada"},
+    12: {"tipo": "buff", "stat": "defense", "multiplicador": 1.5, "nombre": "Fortaleza"},
+    14: {"tipo": "descanso", "stat": "hp", "multiplicador": 1.0, "nombre": "Descanso"},
 }
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -184,7 +182,19 @@ def limpiar_estado(pokemon: Pokemon) -> bool:
 
 def aplicar_buff(pokemon: Pokemon, buff_type: str, stat: str, multiplicador: float,
                  metadata: Optional[Dict[str, Any]] = None) -> bool:
-    """Modifica dinámicamente las estadísticas base de un Pokémon en combate."""
+    """Modifica dinámicamente las estadísticas o la vida de un Pokémon en combate."""
+    if stat == "hp":
+        hp_max = pokemon.stats.get("hp", 0)
+        if hp_max <= 0:
+            return False
+        restauracion = max(1, int(hp_max * multiplicador))
+        nuevo_hp = min(hp_max, pokemon.current_hp + restauracion)
+        previo_hp = pokemon.current_hp
+        pokemon.current_hp = nuevo_hp
+        if metadata is not None:
+            metadata["historial_buff"] = {"stat": "hp", "previo": previo_hp, "nuevo": nuevo_hp}
+        return True
+
     if stat not in pokemon.stats:
         return False
     
@@ -207,7 +217,12 @@ def aplicar_movimiento_buff(pokemon_atacante: Pokemon, movimiento: Movimiento,
     stat_modificado = buff_info.get("stat", "attack")
     
     if aplicar_buff(pokemon_atacante, buff_info["tipo"], stat_modificado, buff_info["multiplicador"], metadata):
-        verbo = "aumentó" if buff_info["tipo"] == "buff" else "bajó"
+        if buff_info["tipo"] == "buff":
+            verbo = "aumentó"
+        elif buff_info["tipo"] == "descanso":
+            verbo = "recuperó"
+        else:
+            verbo = "bajó"
         return f"{pokemon_atacante.name} usó {movimiento.nombre}. ¡Su {stat_modificado} {verbo}!"
     
     return f"{pokemon_atacante.name} usó {movimiento.nombre}, pero falló."
@@ -285,6 +300,11 @@ def ejecutar_ataque(atacante: Pokemon, movimiento: Movimiento, defensor: Pokemon
 
     # PASO 2: Movimientos de Buffeo
     if movimiento.categoria == "buff":
+        if not calcular_acierto(movimiento, defensor):
+            resultado_ui["mensaje"] = f"{atacante.name} usó {movimiento.nombre}, pero falló."
+            metadata["resultado_turno"] = resultado_ui
+            return 0, resultado_ui["mensaje"]
+
         resultado_ui["mensaje"] = aplicar_movimiento_buff(atacante, movimiento, metadata)
         resultado_ui["ataque_exitoso"] = True
         metadata["resultado_turno"] = resultado_ui
@@ -292,6 +312,11 @@ def ejecutar_ataque(atacante: Pokemon, movimiento: Movimiento, defensor: Pokemon
 
     # PASO 3: Movimientos de Estado Puro (ej. Tóxico)
     if movimiento.categoria == "estado":
+        if not calcular_acierto(movimiento, defensor):
+            resultado_ui["mensaje"] = f"{atacante.name} usó {movimiento.nombre}, pero falló."
+            metadata["resultado_turno"] = resultado_ui
+            return 0, resultado_ui["mensaje"]
+
         if movimiento.id == 1 and aplicar_estado(defensor, "envenenado"):
             resultado_ui["mensaje"] = f"{atacante.name} usó {movimiento.nombre}. ¡{defensor.name} fue envenenado!"
             resultado_ui["nuevo_estado"] = "envenenado"
