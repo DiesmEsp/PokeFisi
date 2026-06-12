@@ -128,11 +128,11 @@
     },
     {
       "id": 15,
-      "nombre": "Onda Trueno",
+      "nombre": "Trueno",
       "tipo": "Eléctrico",
-      "potencia": 0,
-      "precision": 90,
-      "categoria": "estado",
+      "potencia": 110,
+      "precision": 70,
+      "categoria": "especial",
       "efecto": "paraliza"
     },
     {
