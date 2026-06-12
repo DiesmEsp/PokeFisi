@@ -248,8 +248,9 @@ def calcular_daño(atacante: Pokemon, movimiento: Movimiento, defensor: Pokemon,
     speed_def = defensor.stats.get("speed", 0)
     
     # 2. Fórmula Base
-    daño_bruto = max(1, int((atk / defense) * movimiento.potencia - (speed_def * k)))
-    
+    # daño_bruto = max(1, int((atk / defense) * movimiento.potencia - (speed_def * k)))
+    daño_bruto = max(1, int(((((atk / defense) * movimiento.potencia * 2) + 20) / 50) + 2))
+
     # 3. Multiplicadores
     mult_tipo = obtener_multiplicador_tipo(movimiento.tipo, defensor.types)
     if mult_tipo == 0.0:
@@ -259,8 +260,8 @@ def calcular_daño(atacante: Pokemon, movimiento: Movimiento, defensor: Pokemon,
     stab = STAB_MULTIPLIER if normalizar_tipo(movimiento.tipo) in tipos_atacante_norm else 1.0
     
     # 4. Cálculo final
-    daño_final = max(1, int(daño_bruto * mult_tipo * stab))
-    
+    daño_final = max(1, int(daño_bruto * mult_tipo * stab * random.uniform(8.5, 10.0)))  # Variabilidad de daño ±15%
+
     if metadata is not None:
         metadata["math_debug"] = {"atk_usado": atk, "def_usada": defense, "mult_tipo": mult_tipo, "stab": stab}
     

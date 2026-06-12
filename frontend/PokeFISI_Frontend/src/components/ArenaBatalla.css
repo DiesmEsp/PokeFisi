@@ -90,6 +90,7 @@
   top: 35%;
   right: 30%;
   height: 220px;
+  z-index: 5; /* Asegura que el sprite enemigo quede por debajo de la UI */
 }
 
 .sprite-batalla.jugador {
@@ -307,6 +308,7 @@
   outline-offset: -8px;
   opacity: 0; /* Oculta por defecto para que la animación la muestre */
   pointer-events: none; /* Evita que el cuadro estorbe si pasas el mouse */
+  z-index: 60; /* Forzar por encima de los sprites para que el texto sea legible */
 }
 
 /* LA ANIMACIÓN DE APARECER Y DESAPARECER */
