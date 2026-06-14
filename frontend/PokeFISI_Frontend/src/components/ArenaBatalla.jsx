@@ -32,7 +32,7 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
   const [colaMensajes, setColaMensajes] = useState([]);
   const [procesandoCola, setProcesandoCola] = useState(false);
   
-  // Memoria para saber a quién le toca recibir el daño o los estados
+  // Memoria para saber a quién le toca recibir el daño, la cura o los estados
   const ultimoAtacante = useRef("");
 
   // --- SISTEMA DE AUDIO (BGM) ---
@@ -157,9 +157,19 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
 
       const tLower = textoActual.toLowerCase();
 
-      // A) Detectar quién ataca
+      // A) DETECCIÓN INTELIGENTE DE ATACANTE (Anti-Clones)
       if (tLower.includes("usó ")) {
-        if (tLower.includes(miPokemonVisual.name.toLowerCase())) {
+        let esMio = false;
+        if (miPokemonVisual.name === enemigoVisual.name) {
+          // Si ambos se llaman igual, buscamos pistas en el texto
+          if (tLower.includes("tu ") || tLower.includes(nombreAtacanteAPI.toLowerCase())) esMio = true;
+          else esMio = false;
+        } else {
+          // Si tienen nombres distintos, es fácil
+          esMio = tLower.includes(miPokemonVisual.name.toLowerCase());
+        }
+
+        if (esMio) {
           ultimoAtacante.current = "jugador";
           setAnimandoAtaqueJugador(true);
           setTimeout(() => setAnimandoAtaqueJugador(false), 500);
@@ -170,7 +180,7 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
         }
       }
 
-      // B) LECTOR DE DAÑO MATEMÁTICO
+      // B) LECTOR DE DAÑO MATEMÁTICO ("hizo 20 de daño")
       const matchDano = tLower.match(/hizo (\d+) de daño/);
       if (matchDano) {
         const cantidadDano = parseInt(matchDano[1], 10);
@@ -181,20 +191,49 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
         }
       }
 
-      // C) LECTOR DE ESTADOS ALTERADOS (Veneno / Quemadura)
-      
-      // C.1) Daño residual al final del turno
+      // C) LECTOR DE CURACIÓN ("Descanso" u otros heals)
+      if (tLower.includes("usó descanso")) {
+        const healFactor = 0.3; // Cura 30% del máximo HP
+        if (ultimoAtacante.current === "jugador") {
+          setMiPokemonVisual(prev => {
+            const cura = Math.max(1, Math.floor(prev.stats.hp * healFactor));
+            return {...prev, current_hp: Math.min(prev.stats.hp, prev.current_hp + cura)};
+          });
+        } else {
+          setEnemigoVisual(prev => {
+            const cura = Math.max(1, Math.floor(prev.stats.hp * healFactor));
+            return {...prev, current_hp: Math.min(prev.stats.hp, prev.current_hp + cura)};
+          });
+        }
+      }
+
+      // Si hay otro texto de curación genérico con números (ej. "recuperó 50 de salud")
+      const matchCura = tLower.match(/(?:recuperó|curó|restauró) (\d+)/);
+      if (matchCura) {
+        const cantidadCura = parseInt(matchCura[1], 10);
+        if (ultimoAtacante.current === "jugador") {
+          setMiPokemonVisual(prev => ({...prev, current_hp: Math.min(prev.stats.hp, prev.current_hp + cantidadCura)}));
+        } else {
+          setEnemigoVisual(prev => ({...prev, current_hp: Math.min(prev.stats.hp, prev.current_hp + cantidadCura)}));
+        }
+      }
+
+      // D) LECTOR DE ESTADOS ALTERADOS (Veneno / Quemadura)
       if (tLower.includes("sufre daño por")) {
         if (tLower.includes(miPokemonVisual.name.toLowerCase())) {
-          const danoEstado = Math.max(1, Math.floor(miPokemonVisual.stats.hp / 16));
-          setMiPokemonVisual(prev => ({...prev, current_hp: Math.max(0, prev.current_hp - danoEstado)}));
+          setMiPokemonVisual(prev => {
+            const danoEstado = Math.max(1, Math.floor(prev.stats.hp / 16));
+            return {...prev, current_hp: Math.max(0, prev.current_hp - danoEstado)};
+          });
         } else if (tLower.includes(enemigoVisual.name.toLowerCase())) {
-          const danoEstado = Math.max(1, Math.floor(enemigoVisual.stats.hp / 16));
-          setEnemigoVisual(prev => ({...prev, current_hp: Math.max(0, prev.current_hp - danoEstado)}));
+          setEnemigoVisual(prev => {
+            const danoEstado = Math.max(1, Math.floor(prev.stats.hp / 16));
+            return {...prev, current_hp: Math.max(0, prev.current_hp - danoEstado)};
+          });
         }
       }
       
-      // C.2) ¡NUEVO! INYECCIÓN INSTANTÁNEA DE ICONO DE ESTADO
+      // D.2) INYECCIÓN INSTANTÁNEA DE ICONO DE ESTADO
       if ((tLower.includes("envenenad") || tLower.includes("envenenó")) && !tLower.includes("sufre daño")) {
         if (ultimoAtacante.current === "jugador") setEnemigoVisual(p => ({...p, state: 'envenenado'}));
         else setMiPokemonVisual(p => ({...p, state: 'envenenado'}));
@@ -208,7 +247,7 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
         else setMiPokemonVisual(p => ({...p, state: 'paralizado'}));
       }
 
-      // D) Detección de Muerte
+      // E) Detección de Muerte
       if (tLower.includes("debilitado") || tLower.includes("fainted")) {
         if (tLower.includes(miPokemonVisual.name.toLowerCase())) {
           reproducirGrito(getIdByName(miPokemonVisual.name), true);
@@ -217,13 +256,12 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
         }
       }
 
-      // E) Detección de Cambio de Pokémon (Corregido para clones de nombres y predicción de daño)
+      // F) Detección de Cambio de Pokémon (Predicción de Futuro Bidireccional)
       if (tLower.includes("cambió a") || tLower.includes("envía a") || tLower.includes("envió a") || tLower.includes("adelante,")) {
         const todosLosPokes = [...equipoJugadorAPI, ...equipoEnemigoAPI];
         const nuevoPoke = todosLosPokes.find(p => tLower.includes(p.name.toLowerCase()));
         
         if (nuevoPoke) {
-          // ¡NUEVO! 1. Verificación Inteligente de Contexto (Evita bug de Garchomp vs Garchomp)
           let esMioCambio = false;
           if (tLower.includes("adelante,") || tLower.includes(nombreAtacanteAPI.toLowerCase()) || tLower.includes("tu ")) {
             esMioCambio = true;
@@ -233,17 +271,19 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
             esMioCambio = equipoJugadorAPI.some(p => p.name === nuevoPoke.name);
           }
 
-          // ¡NUEVO! 2. Predicción de Futuro para Restauración de HP (Evita el salto de vida de 60 a 16)
+          // PREDICCIÓN DE FUTURO: Leemos qué le pasará al Pokémon que entra para ajustar su HP inicial
           let hpCorregido = nuevoPoke.current_hp;
           colaMensajes.forEach(msg => {
             const lowerMsg = msg.toLowerCase();
+            // Si sabemos que recibirá daño después, le SUMAMOS esa vida para que entre fuerte y baje en pantalla
             const match = lowerMsg.match(/hizo (\d+) de daño/);
             if (match) hpCorregido += parseInt(match[1], 10);
             if (lowerMsg.includes("sufre daño por")) hpCorregido += Math.max(1, Math.floor(nuevoPoke.stats.hp / 16));
+            // Si sabemos que se curará después (Descanso), le RESTAMOS esa vida para que entre herido y suba en pantalla
+            if (lowerMsg.includes("usó descanso")) hpCorregido -= Math.max(1, Math.floor(nuevoPoke.stats.hp * 0.3));
           });
-          // Nos aseguramos de no superar la vida máxima
-          hpCorregido = Math.min(nuevoPoke.stats.hp, hpCorregido);
           
+          hpCorregido = Math.min(nuevoPoke.stats.hp, Math.max(0, hpCorregido));
           const pokeVisualCorregido = { ...nuevoPoke, current_hp: hpCorregido };
 
           if (esMioCambio) setAnimandoRetiradaJugador(true);
@@ -267,7 +307,8 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
         setColaMensajes(prev => {
           if (prev.length === 1) {
             setBloqueado(false); 
-            // Sincronización Final (Seguro de vida)
+            // 🚨 MALLA DE SEGURIDAD 🚨
+            // Igualamos los clones visuales con la verdad de la API al terminar el turno
             setMiPokemonVisual(equipoJugadorAPI[0]);
             setEnemigoVisual(equipoEnemigoAPI[0]);
           }
@@ -400,8 +441,8 @@ function ArenaBatalla({ equipo, modoJuego, nombreJugador, audioInicial }) {
     const estadoActual = poke.state || poke.estado || poke.status || "ninguno";
     if (estadoActual === "ninguno" || !estadoActual) return null;
     const estLimpio = estadoActual.toLowerCase();
-    const colores = { quemado: '#f97316', envenenado: '#a855f7' };
-    const labels = { quemado: 'BRN', envenenado: 'PSN' };
+    const colores = { quemado: '#f97316', envenenado: '#a855f7', paralizado: '#eab308' };
+    const labels = { quemado: 'BRN', envenenado: 'PSN', paralizado: 'PAR' };
     return (
       <span style={{ backgroundColor: colores[estLimpio] || '#64748b', color: 'white', fontSize: '0.5rem', padding: '2px 4px', borderRadius: '4px', marginLeft: '5px' }}>
         {labels[estLimpio] || estadoActual.toUpperCase()}
