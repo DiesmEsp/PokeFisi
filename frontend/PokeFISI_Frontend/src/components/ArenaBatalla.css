@@ -467,3 +467,28 @@
     opacity: 1;
   }
 }
+
+/* --- EFECTOS DE ESTADÍSTICAS --- */
+.brillo-azul {
+  filter: drop-shadow(0 0 15px rgba(56, 189, 248, 0.9));
+  transition: filter 0.3s ease-in-out;
+}
+
+.brillo-rojo {
+  filter: drop-shadow(0 0 15px rgba(239, 68, 68, 0.9));
+  transition: filter 0.3s ease-in-out;
+}
+
+/* --- ANIMACIÓN DE DAÑO (PARPADEO CLÁSICO) --- */
+@keyframes parpadeoDano {
+  0% { opacity: 1; filter: brightness(1); }
+  20% { opacity: 0; filter: brightness(10); } /* Brillo blanco intenso */
+  40% { opacity: 1; filter: brightness(1); }
+  60% { opacity: 0; filter: brightness(10); }
+  80% { opacity: 1; filter: brightness(1); }
+  100% { opacity: 1; filter: brightness(1); }
+}
+
+.animacion-dano {
+  animation: parpadeoDano 0.6s ease-in-out;
+}
