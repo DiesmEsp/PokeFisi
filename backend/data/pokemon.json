@@ -123,7 +123,7 @@
       "genderless": false,
       "types": [
         "Normal",
-        "Vuelo"
+        "Volador"
       ],
       "stats": {
         "hp": 160,
@@ -311,7 +311,7 @@
       "genderless": false,
       "types": [
         "Siniestro",
-        "Vuelo"
+        "Volador"
       ],
       "stats": {
         "hp": 175,
@@ -841,7 +841,7 @@
       "genderless": false,
       "types": [
         "Bicho",
-        "Vuelo"
+        "Volador"
       ],
       "stats": {
         "hp": 161,
